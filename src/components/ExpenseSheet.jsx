@@ -1,0 +1,212 @@
+import { useMemo, useState } from 'react';
+import { Trash2, Flag, Check } from 'lucide-react';
+import { CATEGORIES, categorize } from '../lib/classifier';
+import { addExpense, deleteExpense, updateExpense } from '../lib/db';
+import { money, todayISO, nowTime, haptic } from '../lib/format';
+import { Avatar, Sheet, useToast } from './ui';
+
+export default function ExpenseSheet({ open, onClose, trip, me, uid, expense, preset }) {
+  return (
+    <Sheet open={open} onClose={onClose} tall
+      title={expense ? 'Edit' : (preset?.type === 'settlement' ? 'Record payment 💸' : 'Add expense 🧾')}>
+      {open && <ExpenseForm key={expense?.id || 'new'} {...{ onClose, trip, me, uid, expense, preset }} />}
+    </Sheet>
+  );
+}
+
+function ExpenseForm({ onClose, trip, me, uid, expense, preset }) {
+  const toast = useToast();
+  const members = trip.members;
+  const allIds = members.map((m) => m.id);
+  const init = expense || preset || {};
+  const [type] = useState(init.type || 'expense');
+  const [amount, setAmount] = useState(init.amount ? String(init.amount) : '');
+  const [title, setTitle] = useState(init.title || '');
+  const [category, setCategory] = useState(init.category || 'food');
+  const [catTouched, setCatTouched] = useState(Boolean(expense));
+  const [paidBy, setPaidBy] = useState(init.paidBy || me?.id || allIds[0]);
+  const [to, setTo] = useState(init.to || allIds.find((id) => id !== (init.paidBy || me?.id)));
+  const [date, setDate] = useState(init.date || clampToday(trip));
+  const [time, setTime] = useState(expense ? (expense.time || '') : (init.time || nowTime()));
+  const [note, setNote] = useState(init.note || '');
+  const [splitType, setSplitType] = useState(init.splitType || 'equal');
+  const [splits, setSplits] = useState(() => init.splits && Object.keys(init.splits).length
+    ? Object.fromEntries(Object.entries(init.splits).map(([k, v]) => [k, String(v)]))
+    : Object.fromEntries(allIds.map((id) => [id, '1'])));
+  const [personal, setPersonal] = useState(Boolean(init.personal));
+  const [busy, setBusy] = useState(false);
+
+  const amt = Number(amount) || 0;
+  const exactSum = useMemo(() => Object.values(splits).reduce((a, v) => a + (Number(v) || 0), 0), [splits]);
+  const selected = allIds.filter((id) => Number(splits[id]) > 0);
+
+  const onTitle = (v) => {
+    setTitle(v);
+    if (!catTouched) { const c = categorize(v); if (c !== 'other') setCategory(c); }
+  };
+
+  const toggle = (id) => {
+    haptic(5);
+    setSplits((s) => ({ ...s, [id]: Number(s[id]) > 0 ? '0' : (splitType === 'exact' ? Math.max(amt - exactSum, 0.01).toFixed(2) : '1') }));
+  };
+
+  const switchSplit = (t) => {
+    setSplitType(t);
+    if (t === 'exact') {
+      const n = selected.length || 1;
+      setSplits(Object.fromEntries(allIds.map((id) => [id, selected.includes(id) ? (amt / n).toFixed(2) : '0'])));
+    } else {
+      setSplits(Object.fromEntries(allIds.map((id) => [id, selected.includes(id) || !selected.length ? '1' : '0'])));
+    }
+  };
+
+  const save = async (e) => {
+    e.preventDefault();
+    if (!amt) return toast('Enter an amount', 'err');
+    let data;
+    if (type === 'settlement') {
+      if (paidBy === to) return toast('Pick two different people', 'err');
+      data = { type, title: 'Settlement', amount: amt, paidBy, to, date, time, category: 'other', splits: {}, note };
+    } else {
+      if (!personal && !selected.length) return toast('Select at least one person', 'err');
+      if (!personal && splitType === 'exact' && Math.abs(exactSum - amt) > 0.01) return toast(`Splits add to ${money(exactSum, trip.currency)}, not ${money(amt, trip.currency)}`, 'err');
+      const cleanSplits = Object.fromEntries(selected.map((id) => [id, Number(splits[id])]));
+      data = {
+        type, title: title.trim() || CATEGORIES[category].label, amount: amt, paidBy, date, time, category, note,
+        splitType, splits: cleanSplits, personal
+      };
+      if (!expense) Object.assign(data, { source: 'manual', flagged: false, flagReasons: [] });
+      if (personal && expense?.flagged) data.flagged = false;
+    }
+    setBusy(true);
+    try {
+      if (expense) await updateExpense(trip.id, expense.id, data);
+      else await addExpense(trip.id, { ...data, createdBy: uid });
+      haptic(20);
+      toast(type === 'settlement' ? 'Payment recorded 🤝' : 'Saved ✅');
+      onClose(type === 'settlement' ? 'settled' : 'saved');
+    } catch (err) { toast(err.message, 'err'); setBusy(false); }
+  };
+
+  const remove = async () => {
+    if (!confirm('Delete this?')) return;
+    await deleteExpense(trip.id, expense.id);
+    toast('Deleted 🗑️');
+    onClose();
+  };
+
+  const perHead = selected.length ? amt / selected.length : 0;
+
+  return (
+    <form onSubmit={save} className="stack">
+      {expense?.flagged && (
+        <div className="flag-banner"><Flag size={16} /> Looks personal: {expense.flagReasons?.join(', ')}
+          <button type="button" className="link" onClick={() => updateExpense(trip.id, expense.id, { flagged: false }).then(() => onClose())}>It's a trip expense</button>
+        </div>
+      )}
+      <div className="amount-input">
+        <span>{trip.currency}</span>
+        <input autoFocus={!expense} type="number" inputMode="decimal" step="0.01" min="0" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)}
+          style={{ width: `${Math.max(amount.length, 1) + 1}ch` }} />
+      </div>
+
+      {type === 'settlement' ? (
+        <div className="settle-pick">
+          <MemberPick label="From" members={members} value={paidBy} onChange={setPaidBy} />
+          <div className="arrow">→</div>
+          <MemberPick label="To" members={members} value={to} onChange={setTo} />
+        </div>
+      ) : (
+        <>
+          <input className="input" placeholder="What was it? (e.g. Dinner at Thalassa)" value={title} onChange={(e) => onTitle(e.target.value)} maxLength={80} />
+          <div className="cat-grid">
+            {Object.entries(CATEGORIES).map(([k, c]) => (
+              <button type="button" key={k} className={`cat ${category === k ? 'on' : ''}`} style={{ '--c': c.color }}
+                onClick={() => { setCategory(k); setCatTouched(true); }}>
+                <span>{c.emoji}</span><small>{c.label.split(' ')[0]}</small>
+              </button>
+            ))}
+          </div>
+          <MemberPick label="Paid by" members={members} value={paidBy} onChange={setPaidBy} />
+        </>
+      )}
+
+      <div className="grid2">
+        <label className="field"><span>Date</span><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
+        <label className="field"><span>Time</span><input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
+      </div>
+
+      {type === 'expense' && (
+        <>
+          <label className="toggle-row">
+            <input type="checkbox" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />
+            <span className="switch" /> Personal (not split, just tracked)
+          </label>
+          {!personal && (
+            <div className="field">
+              <div className="row between">
+                <span>Split</span>
+                <div className="seg">
+                  {['equal', 'exact', 'shares'].map((t) => (
+                    <button type="button" key={t} className={splitType === t ? 'on' : ''} onClick={() => switchSplit(t)}>{t}</button>
+                  ))}
+                </div>
+              </div>
+              <div className="split-list">
+                {members.map((m) => {
+                  const on = Number(splits[m.id]) > 0;
+                  return (
+                    <div key={m.id} className={`split-row ${on ? 'on' : ''}`}>
+                      <button type="button" className="split-who" onClick={() => toggle(m.id)}>
+                        <span className="check">{on && <Check size={14} />}</span>
+                        <Avatar member={m} size={28} /> {m.name}{m.id === me?.id && ' (you)'}
+                      </button>
+                      {splitType === 'equal' && on && <span className="muted small">{money(perHead, trip.currency)}</span>}
+                      {splitType !== 'equal' && (
+                        <input className="input mini" type="number" inputMode="decimal" min="0" step={splitType === 'shares' ? '1' : '0.01'}
+                          value={splits[m.id]} onChange={(e) => setSplits({ ...splits, [m.id]: e.target.value })} />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              {splitType === 'exact' && (
+                <p className={`small ${Math.abs(exactSum - amt) > 0.01 ? 'error' : 'ok'}`}>
+                  {money(exactSum, trip.currency)} of {money(amt, trip.currency)} · {money(amt - exactSum, trip.currency)} left
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+      <div className="row gap">
+        {expense && <button type="button" className="btn danger" onClick={remove}><Trash2 size={18} /></button>}
+        <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </div>
+    </form>
+  );
+}
+
+function MemberPick({ label, members, value, onChange }) {
+  return (
+    <div className="field">
+      <span>{label}</span>
+      <div className="member-pick">
+        {members.map((m) => (
+          <button type="button" key={m.id} className={value === m.id ? 'on' : ''} onClick={() => { haptic(5); onChange(m.id); }}>
+            <Avatar member={m} size={34} /><small>{m.name.split(' ')[0]}</small>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function clampToday(trip) {
+  const t = todayISO();
+  if (t < trip.startDate) return trip.startDate;
+  if (t > trip.endDate) return trip.endDate;
+  return t;
+}

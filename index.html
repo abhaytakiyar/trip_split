@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1" />
+    <meta name="theme-color" content="#0b0820" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="TripSplit" />
+    <link rel="icon" href="/icon.svg?v=2" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-64.png?v=2" type="image/png" sizes="64x64" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-icon-180.png" />
+    <title>TripSplit</title>
+    <script>
+      // Apply saved theme before first paint to avoid a dark flash
+      (function () {
+        var p = localStorage.getItem('tripsplit-theme') || 'system';
+        var m = p === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : p;
+        document.documentElement.dataset.theme = m;
+        if (m === 'light') {
+          document.querySelector('meta[name="theme-color"]').content = '#f6f4ff';
+          document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = 'default';
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div class="bg-blobs"><span></span><span></span><span></span></div>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
