@@ -1,13 +1,13 @@
 export const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'THB', 'SGD', 'JPY', 'AUD', 'IDR', 'VND', 'LKR', 'NPR'];
 
-export function money(n, currency = 'INR', compact = false) {
+export function money(n, currency = 'INR') {
+  const amount = Math.abs(n || 0) < 0.005 ? 0 : n;
   try {
-    return new Intl.NumberFormat(currency === 'INR' ? 'en-IN' : undefined, {
-      style: 'currency', currency, maximumFractionDigits: compact ? 0 : 2,
-      notation: compact && Math.abs(n) >= 100000 ? 'compact' : 'standard'
-    }).format(n || 0);
+    return new Intl.NumberFormat(currency === 'INR' || currency === 'NPR' ? 'en-IN' : undefined, {
+      style: 'currency', currency, minimumFractionDigits: 2, maximumFractionDigits: 2
+    }).format(amount);
   } catch {
-    return `${currency} ${(n || 0).toFixed(2)}`;
+    return `${currency} ${amount.toFixed(2)}`;
   }
 }
 
@@ -61,9 +61,19 @@ export function prettyTime(hhmm) {
 
 export const haptic = (ms = 10) => { try { navigator.vibrate?.(ms); } catch { /* iOS has no vibrate */ } };
 
+export function serializeCSV(rows) {
+  const esc = (value) => {
+    let text = String(value ?? '');
+    if (typeof value === 'string' && (/^[\t\r\n]/.test(text) || /^[\s\uFEFF]*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/u.test(text))) {
+      text = `'${text}`;
+    }
+    return `"${text.replace(/"/g, '""')}"`;
+  };
+  return rows.map((r) => r.map(esc).join(',')).join('\n');
+}
+
 export function downloadCSV(filename, rows) {
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const csv = rows.map((r) => r.map(esc).join(',')).join('\n');
+  const csv = serializeCSV(rows);
   const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: filename });
   a.click();

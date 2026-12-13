@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Plus, X, ImagePlus, Crop } from 'lucide-react';
-import { CURRENCIES, THEMES, todayISO, tripBg, prettyDate } from '../lib/format';
+import { CURRENCIES, THEMES, todayISO, tripBg } from '../lib/format';
+import { calendarDate } from '../lib/calendar';
+import { checkMemberLimit } from '../lib/permissions';
 import CoverCropper from './CoverCropper';
+import DatePicker from './DatePicker';
 
 const EMOJIS = ['🏝️', '🏔️', '🏕️', '🌆', '🚗', '🏖️', '🗼', '🎉', '🛕', '🌋', '🚂', '🛳️', '🍻', '❄️'];
 
@@ -12,8 +15,12 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
   const [friends, setFriends] = useState([]);
   const [friend, setFriend] = useState('');
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const [cropSrc, setCropSrc] = useState(null);
   const set = (k, v) => setT((p) => ({ ...p, [k]: v }));
+  const startError = calendarDate(t.startDate) ? '' : 'Choose a start date.';
+  const endError = !calendarDate(t.endDate) ? 'Choose an end date.'
+    : !startError && t.endDate < t.startDate ? 'End date cannot be before start date.' : '';
 
   const closeCropper = () => {
     if (cropSrc?.startsWith('blob:')) URL.revokeObjectURL(cropSrc);
@@ -28,11 +35,16 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
 
   const submit = async (e) => {
     e.preventDefault();
+    if (startError || endError) return;
     setBusy(true);
+    setError('');
     try {
       const data = { ...t, name: t.name.trim(), budget: Number(t.budget) || 0 };
-      if (data.endDate < data.startDate) data.endDate = data.startDate;
-      await onSubmit(data, friend.trim() ? [...friends, friend.trim()] : friends);
+      const crew = friend.trim() ? [...friends, friend.trim()] : friends;
+      if (withFriends) checkMemberLimit(crew.length + 1);
+      await onSubmit(data, crew);
+    } catch (err) {
+      setError(err.message);
     } finally { setBusy(false); }
   };
 
@@ -42,29 +54,20 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
         <CoverCropper src={cropSrc} trip={t} onCancel={closeCropper} onDone={(dataUrl) => { set('cover', dataUrl); closeCropper(); }} />
       ) : (
         <>
-          <div className={`trip-preview ${t.cover ? 'with-cover' : ''}`} style={{ background: tripBg(t) }}>
-            {t.cover ? (
-              <div className="crop-overlay static">
-                <div className="crop-hero-title">
-                  <span className="trip-emoji big">{t.emoji}</span>
-                  <div><h1>{t.name || 'Your epic trip'}</h1><p>{prettyDate(t.startDate)} – {prettyDate(t.endDate)}</p></div>
-                </div>
-              </div>
-            ) : (
-              <><span className="trip-emoji">{t.emoji}</span><strong>{t.name || 'Your epic trip'}</strong></>
-            )}
-          </div>
-          <div className="row gap">
-            <label className="btn ghost block">
-              <ImagePlus size={18} /> {t.cover ? 'New photo' : 'Add cover photo'}
-              <input type="file" accept="image/*" className="visually-hidden" onChange={(e) => {
-                const f = e.target.files[0];
-                if (f) setCropSrc(URL.createObjectURL(f));
-                e.target.value = '';
-              }} />
-            </label>
-            {t.cover && <button type="button" className="btn ghost" onClick={() => setCropSrc(t.cover)}><Crop size={18} /> Adjust</button>}
-            {t.cover && <button type="button" className="btn danger" onClick={() => set('cover', '')} aria-label="Remove cover"><X size={18} /></button>}
+          <div className="trip-cover-editor" style={{ background: tripBg(t) }}>
+            <span className="trip-emoji">{t.emoji}</span>
+            <div className="trip-cover-actions">
+              <label className="trip-cover-action">
+                <ImagePlus size={16} /> {t.cover ? 'Change photo' : 'Add photo'}
+                <input type="file" accept="image/*" className="visually-hidden" aria-label={t.cover ? 'Change cover photo' : 'Add cover photo'} onChange={(e) => {
+                  const f = e.target.files[0];
+                  if (f) setCropSrc(URL.createObjectURL(f));
+                  e.target.value = '';
+                }} />
+              </label>
+              {t.cover && <button type="button" className="trip-cover-action" onClick={() => setCropSrc(t.cover)} aria-label="Adjust cover photo"><Crop size={16} /></button>}
+              {t.cover && <button type="button" className="trip-cover-action" onClick={() => set('cover', '')} aria-label="Remove cover photo"><X size={16} /></button>}
+            </div>
           </div>
         </>
       )}
@@ -80,8 +83,8 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
         ))}
       </div>
       <div className="grid2">
-        <label className="field"><span>Starts</span><input className="input" type="date" value={t.startDate} onChange={(e) => set('startDate', e.target.value)} required /></label>
-        <label className="field"><span>Ends</span><input className="input" type="date" value={t.endDate} min={t.startDate} onChange={(e) => set('endDate', e.target.value)} required /></label>
+        <DatePicker label="Starts" value={t.startDate} onChange={(value) => set('startDate', value)} required error={startError} />
+        <DatePicker label="Ends" value={t.endDate} min={t.startDate} onChange={(value) => set('endDate', value)} required error={endError} />
       </div>
       <div className="grid2">
         <label className="field"><span>Currency</span>
@@ -107,6 +110,7 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
           </div>
         </div>
       )}
+      {error && <p className="error">{error}</p>}
       <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : submitLabel}</button>
     </form>
   );

@@ -1,0 +1,58 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { confirmedSettlements, exactSplitsMatch, validatePayerAmounts, paymentsOf } from './payments.js';
+import { computeBalances, shareOf } from './balances.js';
+
+const members = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+
+test('only recipient-confirmed payments change balances', () => {
+  const payments = [
+    { id: 'one', paidBy: 'a', to: 'b', amount: 10, status: 'pending' },
+    { id: 'two', paidBy: 'a', to: 'b', amount: 7, status: 'rejected' },
+    { id: 'three', paidBy: 'a', to: 'b', amount: 5, status: 'confirmed' }
+  ];
+  assert.deepEqual(computeBalances(members, confirmedSettlements(payments)).net, { a: 5, b: -5, c: 0 });
+});
+
+test('validates multiple payer amounts exactly in cents', () => {
+  assert.deepEqual(validatePayerAmounts('1.00', { a: '0.60', b: '0.40', c: '' }), { a: 0.6, b: 0.4 });
+  assert.throws(() => validatePayerAmounts('1.00', { a: '0.6', b: '0.39' }), /add up/);
+  assert.throws(() => validatePayerAmounts('1.00', { a: '1', b: '' }), /at least two/);
+  assert.throws(() => validatePayerAmounts('1.00', { a: '0.6', b: '-0.4' }), /valid payer/);
+  assert.throws(() => validatePayerAmounts('1.00', { a: '0.601', b: '0.399' }), /valid payer/);
+  assert.throws(() => validatePayerAmounts('0.001', { a: '0.01', b: '0.01' }), /valid expense/);
+});
+
+test('requires exact splits to add up to the expense, including one-cent differences', () => {
+  assert.equal(exactSplitsMatch('1.00', { a: '0.60', b: '0.40' }), true);
+  assert.equal(exactSplitsMatch('1.00', { a: '0.60', b: '0.39' }), false);
+  assert.equal(exactSplitsMatch('1.00', { a: '0.60', b: '0.41' }), false);
+  assert.equal(exactSplitsMatch('0.30', { a: '0.10', b: '0.20' }), true);
+  assert.equal(exactSplitsMatch('1.00', { a: '0.999', b: '0.001' }), false);
+});
+
+test('balances every contribution while preserving legacy single-payer expenses', () => {
+  const multi = { type: 'expense', amount: 1000, paidBy: 'a', payerAmounts: { a: 600, b: 400 }, splitType: 'equal', splits: { a: 1, b: 1 } };
+  const legacy = { type: 'expense', amount: 90, paidBy: 'c', splitType: 'equal', splits: { a: 1, b: 1, c: 1 } };
+  assert.deepEqual(paymentsOf(legacy), { c: 90 });
+  assert.deepEqual(shareOf(multi), { a: 500, b: 500 });
+  assert.deepEqual(computeBalances(members, [multi, legacy]), {
+    net: { a: 70, b: -130, c: 60 },
+    paid: { a: 600, b: 400, c: 90 },
+    consumed: { a: 530, b: 530, c: 30 }
+  });
+});
+
+test('personal expenses remain personal to each payer', () => {
+  const expense = { type: 'expense', amount: 100, paidBy: 'a', payerAmounts: { a: 40, b: 60 }, personal: true, splits: {} };
+  assert.deepEqual(shareOf(expense), { a: 40, b: 60 });
+  assert.deepEqual(computeBalances(members, [expense]).net, { a: 0, b: 0, c: 0 });
+});
+
+test('multiple contributions work with exact and weighted splits', () => {
+  const expense = { type: 'expense', amount: 100, paidBy: 'a', payerAmounts: { a: 20, b: 80 } };
+  const exact = { ...expense, splitType: 'exact', splits: { a: 60, b: 40 } };
+  const shares = { ...expense, splitType: 'shares', splits: { a: 3, b: 2 } };
+  assert.deepEqual(computeBalances(members, [exact]).net, { a: -40, b: 40, c: 0 });
+  assert.deepEqual(computeBalances(members, [shares]).net, { a: -40, b: 40, c: 0 });
+});

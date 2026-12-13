@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { Mail, Sparkles } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { ThemeToggle, VersionTag, AppFooter } from '../components/ui';
+import { ThemeToggle, AppFooter } from '../components/ui';
 
 const ERRORS = {
   'auth/invalid-credential': 'Wrong email or password',
@@ -30,7 +30,7 @@ export default function Login() {
 
   return (
     <div className="page login">
-      <div className="login-theme row gap"><VersionTag /><ThemeToggle /></div>
+      <div className="login-theme row gap"><ThemeToggle /></div>
       <div className="login-hero">
         <div className="logo-orb big">✈️</div>
         <h1 className="brand">Trip<span>Split</span></h1>

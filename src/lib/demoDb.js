@@ -1,10 +1,14 @@
 // Local-only storage used when Firebase isn't configured, so the app can be tried instantly.
 import { meAsMember, uid8 } from './firestoreDb';
+import { DEMO_UID, initialDemoProfile, updateDemoProfile } from './demoProfile';
+import { canManageTrip, checkMemberLimit, tripRole } from './permissions';
+import { splitwiseDateUpdates } from './tripDates';
+import { amountInCents } from './payments';
+import { todayISO } from './format';
 
-export { meAsMember, uid8 };
+export { meAsMember, uid8, DEMO_UID };
 
 const KEY = 'tripsplit-demo-v1';
-export const DEMO_UID = 'demo-user';
 const listeners = new Set();
 
 function seed() {
@@ -40,20 +44,85 @@ function seed() {
     trips: {
       [tripId]: {
         id: tripId, name: 'Goa Gang 2026', emoji: '🏖️', theme: 3, currency: 'INR', startDate: iso(-2), endDate: iso(2),
-        budget: 60000, joinCode: 'GOA26X', createdBy: DEMO_UID, memberUids: [DEMO_UID, 'u-rahul', 'u-priya'], members
+        budget: 60000, joinCode: 'GOA26X', createdBy: DEMO_UID, ownerId: DEMO_UID, adminUids: [], memberUids: [DEMO_UID, 'u-rahul', 'u-priya'], members
       }
     },
     expenses: { [tripId]: Object.fromEntries(expenses.map((x) => [x.id, x])) }
   };
 }
 
+function addFeatureTrip(data) {
+  if (data.featureTripSeeded) return;
+  let tripId = 'feature-test-demo';
+  for (let i = 1; data.trips[tripId] || data.expenses[tripId]; i++) tripId = `feature-test-demo-${i}`;
+  const today = new Date();
+  const iso = (offset) => new Date(today.getTime() + offset * 86400000).toISOString().slice(0, 10);
+  const members = [
+    { id: 'test-owner', name: 'Trip owner', uid: DEMO_UID, photo: null, upi: '' },
+    { id: 'test-admin', name: 'Aisha', uid: 'demo-admin', photo: null, upi: '' },
+    { id: 'test-member', name: 'Rohan', uid: 'demo-member', photo: null, upi: '' },
+    { id: 'test-placeholder', name: 'Maya', uid: null, photo: null, upi: '' }
+  ];
+  const all = Object.fromEntries(members.map((member) => [member.id, 1]));
+  const expense = (id, title, amount, paidBy, day, category, extra = {}) => ({
+    id, type: 'expense', title, amount, paidBy, date: iso(day), category, splitType: 'equal', splits: all,
+    personal: false, flagged: false, flagReasons: [], source: 'manual', note: '', createdBy: DEMO_UID,
+    createdAt: today.getTime() + day * 86400000, ...extra
+  });
+  const expenses = [
+    expense('test-flights', 'Train tickets', 6400, 'test-owner', -3, 'flights'),
+    expense('test-hotel', 'Mountain homestay', 12000, 'test-admin', -3, 'stay', { createdBy: 'demo-admin' }),
+    expense('test-dinner', 'Dinner - exact split', 4800, 'test-member', -2, 'food', {
+      splitType: 'exact', splits: { 'test-owner': 2000, 'test-admin': 1600, 'test-member': 1200 }, createdBy: 'demo-member'
+    }),
+    expense('test-taxi', 'Taxi - split by shares', 3600, 'test-owner', -2, 'transport', {
+      splitType: 'shares', splits: { 'test-owner': 2, 'test-admin': 1, 'test-member': 1 }
+    }),
+    expense('test-fuel', 'Fuel stop', 1400, 'test-placeholder', -1, 'fuel'),
+    expense('test-activity', 'Rafting adventure', 5000, 'test-admin', -1, 'activity', { createdBy: 'demo-admin' }),
+    expense('test-import', 'Grocery store', 1800, 'test-owner', 0, 'groceries', {
+      source: 'statement', rawDescription: 'Sample imported grocery transaction'
+    }),
+    expense('test-flag', 'Streaming subscription', 499, 'test-owner', 0, 'other', {
+      source: 'statement', rawDescription: 'Sample imported subscription', flagged: true, flagReasons: ['Subscription']
+    }),
+    expense('test-personal', 'Personal souvenirs', 850, 'test-member', 0, 'shopping', {
+      personal: true, splits: {}, createdBy: 'demo-member'
+    }),
+    {
+      id: 'test-settlement', type: 'settlement', title: 'Settlement', amount: 1000, paidBy: 'test-member',
+      to: 'test-owner', date: iso(0), category: 'other', splits: {}, note: 'Example historical payment',
+      createdBy: 'demo-member', createdAt: today.getTime()
+    }
+  ];
+  const codes = new Set(Object.values(data.trips).map((trip) => trip.joinCode));
+  let joinCode = 'TEST26';
+  for (let i = 0; codes.has(joinCode); i++) joinCode = `T${i.toString(36).toUpperCase().padStart(5, '0')}`;
+  data.trips[tripId] = {
+    id: tripId, name: 'Feature Test Trip', emoji: '🏔️', theme: 2, currency: 'INR',
+    startDate: iso(-3), endDate: iso(3), budget: 48000, joinCode,
+    createdBy: DEMO_UID, ownerId: DEMO_UID, adminUids: ['demo-admin'],
+    memberUids: [DEMO_UID, 'demo-admin', 'demo-member'], members
+  };
+  data.expenses[tripId] = Object.fromEntries(expenses.map((entry) => [entry.id, entry]));
+  data.featureTripSeeded = true;
+}
+
 let state = (() => {
   try { return JSON.parse(localStorage.getItem(KEY)) || seed(); } catch { return seed(); }
 })();
+addFeatureTrip(state);
+for (const trip of Object.values(state.trips)) {
+  if (!trip.ownerId && trip.createdBy === DEMO_UID) {
+    trip.ownerId = DEMO_UID;
+    trip.adminUids = [];
+  }
+}
 localStorage.setItem(KEY, JSON.stringify(state));
 
-function commit() {
-  localStorage.setItem(KEY, JSON.stringify(state));
+function commit(nextState = state) {
+  localStorage.setItem(KEY, JSON.stringify(nextState));
+  state = nextState;
   listeners.forEach((fn) => fn());
 }
 
@@ -65,20 +134,58 @@ function subscribe(fn) {
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
+export function watchDemoProfile(user, cb) {
+  if (user.uid !== DEMO_UID) throw new Error('Only the demo user can access this profile');
+  return subscribe(() => cb(clone(initialDemoProfile(state, user))));
+}
+
+function demoMember(user) {
+  const member = meAsMember(user);
+  return user.uid === DEMO_UID ? { ...member, ...initialDemoProfile(state, user) } : member;
+}
+
 export const watchMyTrips = (uid, cb) => subscribe(() =>
-  cb(Object.values(state.trips).filter((t) => t.memberUids.includes(uid)).map(clone)
+  cb(Object.values(state.trips).filter((t) => !t.deleted && t.memberUids.includes(uid)).map(clone)
     .sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''))));
 
 export const watchTrip = (tripId, cb) => subscribe(() => cb(state.trips[tripId] ? clone(state.trips[tripId]) : null));
 
 export const watchExpenses = (tripId, cb) => subscribe(() =>
-  cb(Object.values(state.expenses[tripId] || {}).map(clone)
+  cb(Object.values(state.expenses[tripId] || {}).filter((e) => !e.deleted).map(clone)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0))));
+
+export const watchPayments = (tripId, cb) => subscribe(() => cb(Object.values(state.payments?.[tripId] || {}).map(clone)));
+
+export async function recordPayment(trip, user, debt) {
+  const current = state.trips[trip.id];
+  const payer = current?.members.find((member) => member.id === debt.from && member.uid === user.uid);
+  const recipient = current?.members.find((member) => member.id === debt.to && member.uid && current.memberUids.includes(member.uid));
+  const amountCents = amountInCents(debt.amount);
+  if (!payer || !recipient || payer.uid === recipient.uid || !current.memberUids.includes(user.uid)) throw new Error('Both payer and recipient must be active trip members.');
+  if (amountCents === null || amountCents <= 0 || amountCents >= 10000000000) throw new Error('Enter a valid payment amount.');
+  const id = uid8();
+  state.payments ||= {};
+  state.payments[trip.id] ||= {};
+  state.payments[trip.id][id] = { id, paidBy: payer.id, to: recipient.id, payerUid: payer.uid, recipientUid: recipient.uid,
+    amountCents, amount: amountCents / 100, date: todayISO(), status: 'pending', createdAt: Date.now() };
+  commit();
+}
+
+export async function reviewPayment(tripId, paymentId, uid, confirmed) {
+  const payment = state.payments?.[tripId]?.[paymentId];
+  if (!payment || payment.status !== 'pending' || uid !== DEMO_UID || payment.recipientUid !== uid
+    || !state.trips[tripId]?.memberUids.includes(uid)) throw new Error('Only the active recipient can review a pending payment.');
+  payment.status = confirmed ? 'confirmed' : 'rejected';
+  payment.reviewedBy = uid;
+  payment.reviewedAt = Date.now();
+  commit();
+}
 
 export async function createTrip(user, data, extraNames = []) {
   const id = uid8() + uid8();
-  const members = [meAsMember(user), ...extraNames.filter(Boolean).map((name) => ({ id: uid8(), name, uid: null, photo: null, upi: '' }))];
-  state.trips[id] = { ...data, id, joinCode: uid8().slice(0, 6).toUpperCase(), createdBy: user.uid, memberUids: [user.uid], members };
+  const members = [demoMember(user), ...extraNames.filter(Boolean).map((name) => ({ id: uid8(), name, uid: null, photo: null, upi: '' }))];
+  checkMemberLimit(members.length);
+  state.trips[id] = { ...data, id, joinCode: uid8().slice(0, 6).toUpperCase(), createdBy: user.uid, ownerId: user.uid, adminUids: [], memberUids: [user.uid], members };
   state.expenses[id] = {};
   commit();
   return id;
@@ -89,23 +196,32 @@ export async function updateTrip(tripId, data) {
   commit();
 }
 
-export async function deleteTrip(trip) {
-  delete state.trips[trip.id];
-  delete state.expenses[trip.id];
+export async function updateDemoAccountProfile(uid, profile) {
+  commit(updateDemoProfile(state, uid, profile));
+}
+
+export async function deleteTrip(tripId) {
+  const trip = state.trips[tripId];
+  if (!trip || trip.deleted) throw new Error('Trip not found');
+  if (trip.ownerId !== DEMO_UID) throw new Error('Only the owner can delete this trip');
+  Object.assign(trip, { deleted: true, deletedAt: Date.now(), deletedBy: DEMO_UID });
   commit();
 }
 
 export async function lookupCode(code) {
-  const t = Object.values(state.trips).find((x) => x.joinCode === code.trim().toUpperCase());
+  const t = Object.values(state.trips).find((x) => !x.deleted && x.joinCode === code.trim().toUpperCase());
   return t ? clone(t) : null;
 }
 
 export async function joinTrip(tripId, user, claimMemberId) {
   const t = state.trips[tripId];
+  if (!t || t.deleted) throw new Error('Trip not found');
   if (t.memberUids.includes(user.uid)) return;
+  checkMemberLimit(t.members.length);
+  checkMemberLimit(t.memberUids.length + 1);
   const idx = t.members.findIndex((m) => m.id === claimMemberId && !m.uid);
-  if (idx >= 0) t.members[idx] = { ...t.members[idx], uid: user.uid };
-  else t.members.push(meAsMember(user));
+  if (idx >= 0) t.members[idx] = { ...t.members[idx], uid: user.uid, ...(user.uid === DEMO_UID ? initialDemoProfile(state, user) : {}) };
+  else { checkMemberLimit(t.members.length + 1); t.members.push(demoMember(user)); }
   t.memberUids.push(user.uid);
   commit();
 }
@@ -122,11 +238,38 @@ export async function updateExpense(tripId, id, data) {
 }
 
 export async function deleteExpense(tripId, id) {
-  delete state.expenses[tripId][id];
+  state.expenses[tripId][id].deleted = true;
   commit();
 }
 
-export async function addExpensesBulk(tripId, list) {
-  list.forEach((e) => { const id = uid8(); (state.expenses[tripId] ||= {})[id] = { ...e, id, createdAt: Date.now() }; });
+export async function changeTripAccess(tripId, action, targetUid) {
+  const trip = state.trips[tripId];
+  if (!trip.memberUids.includes(targetUid)) throw new Error('Member is no longer active');
+  const admins = trip.adminUids || [];
+  if (action === 'promote') trip.adminUids = [...new Set([...admins, targetUid])];
+  else if (action === 'demote') trip.adminUids = admins.filter((uid) => uid !== targetUid);
+  else if (action === 'transfer') {
+    trip.adminUids = [...new Set([...admins.filter((uid) => uid !== targetUid), trip.ownerId])];
+    trip.ownerId = targetUid;
+  } else if (action === 'remove' || action === 'leave') {
+    trip.memberUids = trip.memberUids.filter((uid) => uid !== targetUid);
+    trip.adminUids = admins.filter((uid) => uid !== targetUid);
+  } else throw new Error('Unknown membership action');
   commit();
+}
+
+export async function addExpensesBulk(tripId, list, guests = [], options = {}) {
+  const trip = state.trips[tripId];
+  if (trip) checkMemberLimit(trip.members.length + guests.length);
+  const isSplitwise = Object.prototype.hasOwnProperty.call(options, 'splitwiseDateRange');
+  if (isSplitwise && list.length > 450) throw new Error('Import at most 450 Splitwise expenses');
+  const dateUpdates = isSplitwise ? splitwiseDateUpdates(trip, options.splitwiseDateRange, DEMO_UID) : {};
+  if (guests.length && (!trip || !canManageTrip(tripRole(trip, DEMO_UID)))) throw new Error('Only trip owners and admins can add guests');
+  if (guests.length && (!list.length || list.length > 450)) throw new Error('Import between 1 and 450 expenses with guests');
+  const expenses = { ...(state.expenses[tripId] || {}) };
+  list.forEach((e) => { const id = uid8(); expenses[id] = { ...e, id, createdAt: Date.now() }; });
+  const tripUpdates = { ...dateUpdates };
+  if (guests.length) tripUpdates.members = [...trip.members, ...guests];
+  const trips = Object.keys(tripUpdates).length ? { ...state.trips, [tripId]: { ...trip, ...tripUpdates } } : state.trips;
+  commit({ ...state, trips, expenses: { ...state.expenses, [tripId]: expenses } });
 }

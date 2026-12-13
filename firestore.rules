@@ -3,43 +3,464 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
     function tripDoc(tripId) { return get(/databases/$(database)/documents/trips/$(tripId)); }
-    function isMember(tripId) { return signedIn() && request.auth.uid in tripDoc(tripId).data.memberUids; }
-
-    // Short invite code -> tripId lookup. Can be fetched by code, never listed.
+    function active(data) { return data.get('deleted', false) == false; }
+    function isMember(tripId) {
+      return signedIn() && active(tripDoc(tripId).data)
+        && request.auth.uid in tripDoc(tripId).data.memberUids;
+    }
+    function canWriteExpense(tripId) {
+      let trip = tripDoc(tripId).data;
+      return signedIn() && active(trip) && request.auth.uid in trip.memberUids
+        && trip.members is list && trip.members.size() <= 10
+        && trip.memberUids.size() <= 10 && trip.get('ownerId', '') != '';
+    }
+    function owner(data) {
+      return signedIn() && active(data) && data.get('ownerId', '') == request.auth.uid
+        && request.auth.uid in data.memberUids;
+    }
+    function admin(data) {
+      return signedIn() && active(data) && request.auth.uid in data.memberUids
+        && data.get('ownerId', '') != ''
+        && request.auth.uid in data.get('adminUids', []);
+    }
+    function validAdmins(data) {
+      return data.adminUids is list
+        && data.adminUids.toSet().size() == data.adminUids.size()
+        && data.memberUids.hasAll(data.adminUids)
+        && !(data.ownerId in data.adminUids);
+    }
+    function strongInvite(code) {
+      return code is string && code.matches('^[A-F0-9]{32}$');
+    }
+    function shortInvite(code) {
+      return code is string && code.matches('^[A-HJ-NP-Z2-9]{6}$');
+    }
+    function validProfile(profile) {
+      return profile.name is string && profile.name.size() > 0 && profile.name.size() <= 40
+        && profile.name.matches('.*[^ ].*')
+        && profile.upi is string && profile.upi.size() <= 100
+        && (profile.upi == '' || profile.upi.matches('^[a-zA-Z0-9_.-]{2,}@[a-zA-Z]{2,}$'))
+        && (profile.photo == null || (profile.photo is string && profile.photo.size() <= 100000
+          && (profile.photo.matches('^data:image/jpeg;base64,.*$') || profile.photo.matches('^https://.*$'))));
+    }
+    function ownProfileChange() {
+      let i = request.resource.data.get('profileMemberIndex', -1);
+      let before = resource.data.members;
+      let after = request.resource.data.members;
+      return i is int && i >= 0 && i < before.size() && after.size() == before.size()
+        && before.toSet().size() == before.size() && after.toSet().size() == after.size()
+        && before[i].get('uid', null) == request.auth.uid && after[i].get('uid', null) == request.auth.uid
+        && after[i].diff(before[i]).affectedKeys().hasOnly(['name', 'photo', 'upi'])
+        && validProfile(after[i])
+        && before.toSet().difference([before[i]].toSet()) == after.toSet().difference([after[i]].toSet());
+    }
+    function inviteSession(tripId, data) {
+      let session = get(/databases/$(database)/documents/joinSessions/$(request.auth.uid));
+      return signedIn() && active(data) && session.data.tripId == tripId
+        && strongInvite(session.data.code) && session.data.code == data.joinCode
+        && get(/databases/$(database)/documents/joinCodes/$(session.data.code)).data.tripId == tripId;
+    }
+    function validNewMember(member, uid) {
+      return member is map && member.keys().hasOnly(['id', 'name', 'uid', 'photo', 'upi'])
+        && member.keys().hasAll(['id', 'name', 'uid', 'photo', 'upi'])
+        && member.id == uid && member.uid == uid
+        && member.name is string && member.name.size() > 0 && member.name.size() <= 100
+        && (member.photo == null || member.photo is string)
+        && member.upi is string && member.upi.size() <= 100
+        && (member.upi == '' || member.upi.matches('^[a-zA-Z0-9_.-]{2,}@[a-zA-Z]{2,}$'));
+    }
+    function memberIdAt(members, i) {
+      return i < members.size() ? members[i].id : '';
+    }
+    function validMemberIds(members) {
+      let ids = [memberIdAt(members, 0), memberIdAt(members, 1), memberIdAt(members, 2),
+        memberIdAt(members, 3), memberIdAt(members, 4), memberIdAt(members, 5),
+        memberIdAt(members, 6), memberIdAt(members, 7), memberIdAt(members, 8),
+        memberIdAt(members, 9)];
+      return ids.toSet().size() == members.size() + (members.size() < 10 ? 1 : 0)
+        && (members.size() < 10 || !ids.toSet().hasAny(['']));
+    }
+    function memberIds(members) {
+      return [memberIdAt(members, 0), memberIdAt(members, 1), memberIdAt(members, 2),
+        memberIdAt(members, 3), memberIdAt(members, 4), memberIdAt(members, 5),
+        memberIdAt(members, 6), memberIdAt(members, 7), memberIdAt(members, 8), memberIdAt(members, 9)];
+    }
+    function sumValues(v) {
+      return v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7] + v[8] + v[9];
+    }
+    function validSlot(id, paid, split) {
+      return paid is int && paid >= 0 && split is int && split >= 0
+        && (id != '' || paid + split == 0);
+    }
+    function validExpensePresentation(data) {
+      let reasons = data.get('flagReasons', []);
+      return data.get('title', '') is string && data.get('date', '') is string
+        && reasons is list && (reasons.size() == 0 || reasons[0] is string);
+    }
+    function validFinancials(data, members) {
+      let ids = data.financialIds;
+      let usedIds = ids.removeAll(['']);
+      let paid = data.paidCents;
+      let splits = data.splitValues;
+      let splitTotal = sumValues(splits);
+      return data.financialVersion == 3 && !data.keys().hasAny(['splits', 'payerAmounts', 'financialProof', 'financialSlots'])
+        && data.amountCents is int && data.amountCents > 0 && data.amountCents < 10000000000
+        && data.amount == data.amountCents / 100.0 && data.get('personal', false) is bool
+        && data.splitType in ['equal', 'shares', 'exact']
+        && ids is list && ids.size() == 10 && paid is list && paid.size() == 10 && splits is list && splits.size() == 10
+        && usedIds.hasOnly(memberIds(members))
+        && usedIds.toSet().size() == usedIds.size()
+        && data.payerIndex is int && data.payerIndex >= 0 && data.payerIndex < 10
+        && ids[data.payerIndex] == data.paidBy && data.paidBy != '' && paid[data.payerIndex] > 0
+        && validSlot(ids[0], paid[0], splits[0]) && validSlot(ids[1], paid[1], splits[1])
+        && validSlot(ids[2], paid[2], splits[2]) && validSlot(ids[3], paid[3], splits[3])
+        && validSlot(ids[4], paid[4], splits[4]) && validSlot(ids[5], paid[5], splits[5])
+        && validSlot(ids[6], paid[6], splits[6]) && validSlot(ids[7], paid[7], splits[7])
+        && validSlot(ids[8], paid[8], splits[8]) && validSlot(ids[9], paid[9], splits[9])
+        && sumValues(paid) == data.amountCents
+        && splitTotal < 10000000000
+        && (data.splitType != 'equal' || splits.hasOnly([0, 1]))
+        && (data.get('personal', false) || (data.splitType == 'exact'
+          ? splitTotal == data.amountCents : splitTotal > 0));
+    }
+    function joiningMember(old, next, uid) {
+      let i = next.get('joinMemberIndex', -1);
+      let before = old.members;
+      let after = next.members;
+      return i is int && i >= 0 && i < after.size()
+        && validMemberIds(after)
+        && before.toSet().size() == before.size() && after.toSet().size() == after.size()
+        && (
+          (after.size() == before.size() + 1 && i == before.size()
+            && after.hasAll(before) && validNewMember(after[i], uid))
+          || (after.size() == before.size() && i < before.size()
+            && before[i].get('uid', null) == null && after[i].uid == uid
+            && after[i].diff(before[i]).affectedKeys().hasOnly(['uid', 'photo'])
+            && before.toSet().difference([before[i]].toSet()) == after.toSet().difference([after[i]].toSet()))
+          || (after == before && i < before.size() && before[i].get('uid', null) == uid)
+        );
+    }
+    function validGuest(member) {
+      return member.uid == null && member.id is string && member.name is string && member.name.size() > 0 && member.name.size() <= 40
+        && member.photo == null && member.upi == '';
+    }
+    function validGuestAt(before, after, i) {
+      return i >= after.size() || before.hasAny([after[i]]) || validGuest(after[i]);
+    }
+    function validInitialGuestAt(members, i) {
+      return i >= members.size() || (members[i].get('uid', null) == null && members[i].id is string);
+    }
+    function validInitialMembers(members) {
+      return members.size() >= 1 && members[0].get('uid', null) == request.auth.uid && members[0].id is string
+        && validInitialGuestAt(members, 1) && validInitialGuestAt(members, 2)
+        && validInitialGuestAt(members, 3) && validInitialGuestAt(members, 4)
+        && validInitialGuestAt(members, 5) && validInitialGuestAt(members, 6)
+        && validInitialGuestAt(members, 7) && validInitialGuestAt(members, 8)
+        && validInitialGuestAt(members, 9);
+    }
+    function validGuestChanges(before, after) {
+      return validMemberIds(after)
+        && before.toSet().size() == before.size() && after.toSet().size() == after.size()
+        && (
+          (after.hasAll(before) && validGuestAt(before, after, 0) && validGuestAt(before, after, 1)
+            && validGuestAt(before, after, 2) && validGuestAt(before, after, 3)
+            && validGuestAt(before, after, 4) && validGuestAt(before, after, 5)
+            && validGuestAt(before, after, 6) && validGuestAt(before, after, 7)
+            && validGuestAt(before, after, 8) && validGuestAt(before, after, 9))
+          || (before.size() == after.size() + 1 && before.hasAll(after)
+            && request.resource.data.get('guestRemovalIndex', -1) is int
+            && request.resource.data.guestRemovalIndex >= 0
+            && request.resource.data.guestRemovalIndex < before.size()
+            && before[request.resource.data.guestRemovalIndex].get('uid', null) == null
+            && !after.hasAny([before[request.resource.data.guestRemovalIndex]]))
+        );
+    }
+    function rotatedInvite(tripId) {
+      let code = request.resource.data.joinCode;
+      return strongInvite(code) && code != resource.data.get('joinCode', '')
+        && getAfter(/databases/$(database)/documents/joinCodes/$(code)).data.tripId == tripId
+        && getAfter(/databases/$(database)/documents/joinCodes/$(code)).data.createdBy == request.auth.uid;
+    }
+    function validShortCode(tripId, code) {
+      return shortInvite(code)
+        && getAfter(/databases/$(database)/documents/shortCodes/$(code)).data.tripId == tripId;
+    }
     match /joinCodes/{code} {
-      allow get: if signedIn();
+      allow get: if signedIn() && strongInvite(code);
       allow create: if signedIn()
+        && strongInvite(code)
+        && request.resource.data.keys().hasOnly(['tripId', 'createdBy'])
         && request.resource.data.createdBy == request.auth.uid
-        && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(request.resource.data.tripId)).data.memberUids;
-      allow delete: if signedIn() && resource.data.createdBy == request.auth.uid;
+        && getAfter(/databases/$(database)/documents/trips/$(request.resource.data.tripId)).data.joinCode == code
+        && (request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(request.resource.data.tripId)).data.memberUids
+          || (exists(/databases/$(database)/documents/trips/$(request.resource.data.tripId))
+            && request.auth.uid in tripDoc(request.resource.data.tripId).data.memberUids));
+      allow delete: if false;
+    }
+    match /joinSessions/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['tripId', 'code'])
+        && request.resource.data.keys().hasAll(['tripId', 'code'])
+        && strongInvite(request.resource.data.code)
+        && get(/databases/$(database)/documents/joinCodes/$(request.resource.data.code)).data.tripId == request.resource.data.tripId
+        && active(tripDoc(request.resource.data.tripId).data)
+        && tripDoc(request.resource.data.tripId).data.joinCode == request.resource.data.code;
+      allow delete: if signedIn() && request.auth.uid == uid;
+    }
+    match /shortCodes/{code} {
+      allow get: if signedIn() && shortInvite(code);
+      allow create: if signedIn() && shortInvite(code)
+        && request.resource.data.keys().hasOnly(['tripId', 'createdBy'])
+        && request.resource.data.createdBy == request.auth.uid
+        && getAfter(/databases/$(database)/documents/trips/$(request.resource.data.tripId)).data.shortCode == code
+        && (request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(request.resource.data.tripId)).data.memberUids
+          || (exists(/databases/$(database)/documents/trips/$(request.resource.data.tripId))
+            && request.auth.uid in tripDoc(request.resource.data.tripId).data.memberUids));
+      allow delete: if false;
+    }
+    match /feedback/{feedbackId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['uid', 'message', 'version', 'createdAt'])
+        && request.resource.data.keys().hasAll(['uid', 'message', 'version', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.message is string && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 2000
+        && request.resource.data.version is string && request.resource.data.version.size() > 0
+        && request.resource.data.version.size() <= 100
+        && request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
+    }
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name', 'upi', 'photo'])
+        && request.resource.data.keys().hasAll(['name', 'upi', 'photo'])
+        && validProfile(request.resource.data);
+      allow delete: if false;
     }
 
     match /trips/{tripId} {
-      // Trip ids are random; anyone holding an invite can preview before joining.
-      allow get: if signedIn();
+      allow get: if signedIn() && active(resource.data)
+        && (request.auth.uid in resource.data.memberUids || inviteSession(tripId, resource.data));
       allow list: if signedIn() && request.auth.uid in resource.data.memberUids;
       allow create: if signedIn()
         && request.resource.data.createdBy == request.auth.uid
-        && request.resource.data.memberUids == [request.auth.uid];
-      allow update: if signedIn() && (
-        request.auth.uid in resource.data.memberUids
-        || (
-          // joining: may only add yourself
-          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'members'])
+        && request.resource.data.members is list
+        && request.resource.data.members.size() <= 10
+        && validInitialMembers(request.resource.data.members)
+        && validMemberIds(request.resource.data.members)
+        && request.resource.data.memberUids == [request.auth.uid]
+        && request.resource.data.ownerId == request.auth.uid
+        && request.resource.data.adminUids == []
+        && strongInvite(request.resource.data.joinCode)
+        && validShortCode(tripId, request.resource.data.shortCode)
+        && getAfter(/databases/$(database)/documents/joinCodes/$(request.resource.data.joinCode)).data.tripId == tripId
+        && !request.resource.data.keys().hasAny(['deleted', 'deletedAt', 'deletedBy']);
+      allow update: if signedIn()
+        && resource.data.members is list && resource.data.members.size() <= 10
+        && resource.data.memberUids is list && resource.data.memberUids.size() <= 10
+        && request.resource.data.members is list && request.resource.data.members.size() <= 10
+        && request.resource.data.memberUids is list && request.resource.data.memberUids.size() <= 10
+        && (
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'budget', 'members', 'guestRemovalIndex'
+          ])
+          && (owner(resource.data) || admin(resource.data))
+          && (request.resource.data.members == resource.data.members || validGuestChanges(resource.data.members, request.resource.data.members))
+        )
+        ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'profileMemberIndex', 'profileUpdateId'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAll(['members', 'profileUpdateId'])
+          && strongInvite(request.resource.data.profileUpdateId)
+          && active(resource.data) && request.auth.uid in resource.data.memberUids
+          && ownProfileChange()
+        )
+        ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'members', 'joinMemberIndex', 'approvedRequestUid'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberUids'])
+          && (owner(resource.data) || admin(resource.data))
+          && request.resource.data.get('approvedRequestUid', '') is string
+          && request.resource.data.get('approvedRequestUid', '') != ''
+          && !(request.resource.data.approvedRequestUid in resource.data.memberUids)
+          && request.resource.data.memberUids.hasAll(resource.data.memberUids)
+          && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
+          && request.resource.data.approvedRequestUid in request.resource.data.memberUids
+          && get(/databases/$(database)/documents/trips/$(tripId)/joinRequests/$(request.resource.data.approvedRequestUid)).data.status == 'pending'
+          && get(/databases/$(database)/documents/trips/$(tripId)/joinRequests/$(request.resource.data.approvedRequestUid)).data.code == resource.data.shortCode
+          && getAfter(/databases/$(database)/documents/trips/$(tripId)/joinRequests/$(request.resource.data.approvedRequestUid)).data.status == 'approved'
+          && joiningMember(resource.data, request.resource.data, request.resource.data.approvedRequestUid)
+        )
+        ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'members', 'joinMemberIndex'])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAny(['memberUids'])
+          && inviteSession(tripId, resource.data)
+          && !(request.auth.uid in resource.data.memberUids)
           && request.resource.data.memberUids.hasAll(resource.data.memberUids)
           && request.resource.data.memberUids.size() == resource.data.memberUids.size() + 1
           && request.auth.uid in request.resource.data.memberUids
+          && joiningMember(resource.data, request.resource.data, request.auth.uid)
+        )
+        ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'deletedAt', 'deletedBy'])
+          && owner(resource.data)
+          && request.resource.data.deleted == true
+          && request.resource.data.deletedAt == request.time
+          && request.resource.data.deletedBy == request.auth.uid
+        )
+        ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['joinCode'])
+          && (owner(resource.data) || admin(resource.data))
+          && rotatedInvite(tripId)
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['shortCode'])
+          && (owner(resource.data) || admin(resource.data))
+          && validShortCode(tripId, request.resource.data.shortCode)
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['joinCode', 'shortCode'])
+          && (owner(resource.data) || admin(resource.data))
+          && rotatedInvite(tripId) && validShortCode(tripId, request.resource.data.shortCode)
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['adminUids'])
+          && owner(resource.data)
+          && validAdmins(request.resource.data)
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ownerId', 'adminUids'])
+          && owner(resource.data)
+          && request.resource.data.ownerId != resource.data.ownerId
+          && request.resource.data.ownerId in resource.data.memberUids
+          && validAdmins(request.resource.data)
+          && request.resource.data.adminUids.toSet()
+            == resource.data.get('adminUids', []).toSet()
+              .difference([request.resource.data.ownerId].toSet())
+              .union([resource.data.ownerId].toSet())
+        )
+        || (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'adminUids', 'joinCode'])
+          && (owner(resource.data) || admin(resource.data))
+          && rotatedInvite(tripId)
+          && request.resource.data.memberUids is list
+          && resource.data.memberUids.hasAll(request.resource.data.memberUids)
+          && request.resource.data.memberUids.size() == resource.data.memberUids.size() - 1
+          && resource.data.ownerId in request.resource.data.memberUids
+          && validAdmins(request.resource.data)
+          && resource.data.get('adminUids', []).toSet()
+            .difference(request.resource.data.adminUids.toSet())
+            .difference(resource.data.memberUids.toSet().difference(request.resource.data.memberUids.toSet())).size() == 0
+          && (owner(resource.data) || request.resource.data.adminUids == resource.data.get('adminUids', []))
+        )
+        || (
+          request.auth.uid in resource.data.memberUids
+          && active(resource.data)
+          && resource.data.get('ownerId', '') != request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'adminUids', 'joinCode'])
+          && rotatedInvite(tripId)
+          && request.resource.data.memberUids == resource.data.memberUids.removeAll([request.auth.uid])
+          && request.resource.data.adminUids == resource.data.get('adminUids', []).removeAll([request.auth.uid])
         )
       );
-      allow delete: if signedIn() && resource.data.createdBy == request.auth.uid;
+      allow delete: if false;
+
+      match /joinRequests/{uid} {
+        allow get: if signedIn() && (request.auth.uid == uid || owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data));
+        allow list: if owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data);
+        allow create, update: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['createdBy', 'name', 'claimName', 'code', 'status', 'createdAt'])
+          && request.resource.data.keys().hasAll(['createdBy', 'name', 'claimName', 'code', 'status', 'createdAt'])
+          && request.resource.data.createdBy == uid && request.resource.data.status == 'pending'
+          && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
+          && request.resource.data.claimName is string && request.resource.data.claimName.size() <= 40
+          && request.resource.data.createdAt == request.time
+          && shortInvite(request.resource.data.code)
+          && get(/databases/$(database)/documents/shortCodes/$(request.resource.data.code)).data.tripId == tripId
+          && active(tripDoc(tripId).data) && tripDoc(tripId).data.shortCode == request.resource.data.code
+          && !(uid in tripDoc(tripId).data.memberUids);
+        allow update: if (owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data))
+          && resource.data.status == 'pending'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt'])
+          && request.resource.data.reviewedBy == request.auth.uid
+          && request.resource.data.reviewedAt == request.time
+          && (request.resource.data.status == 'rejected' || (
+            request.resource.data.status == 'approved'
+            && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.approvedRequestUid == uid
+            && uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids
+            && !(uid in tripDoc(tripId).data.memberUids)
+          ));
+      }
+
+      match /payments/{paymentId} {
+        allow read: if isMember(tripId);
+        allow create: if isMember(tripId)
+          && tripDoc(tripId).data.get('ownerId', '') != ''
+          && tripDoc(tripId).data.members.size() <= 10
+          && request.resource.data.keys().hasOnly(['paidBy', 'to', 'payerUid', 'recipientUid', 'fromIndex', 'toIndex', 'amountCents', 'amount', 'date', 'status', 'createdAt'])
+          && request.resource.data.keys().hasAll(['paidBy', 'to', 'payerUid', 'recipientUid', 'fromIndex', 'toIndex', 'amountCents', 'amount', 'date', 'status', 'createdAt'])
+          && request.resource.data.fromIndex is int && request.resource.data.fromIndex >= 0
+          && request.resource.data.fromIndex < tripDoc(tripId).data.members.size()
+          && request.resource.data.toIndex is int && request.resource.data.toIndex >= 0
+          && request.resource.data.toIndex < tripDoc(tripId).data.members.size()
+          && request.resource.data.fromIndex != request.resource.data.toIndex
+          && tripDoc(tripId).data.members[request.resource.data.fromIndex].uid == request.auth.uid
+          && tripDoc(tripId).data.members[request.resource.data.fromIndex].id == request.resource.data.paidBy
+          && tripDoc(tripId).data.members[request.resource.data.toIndex].id == request.resource.data.to
+          && tripDoc(tripId).data.members[request.resource.data.toIndex].uid == request.resource.data.recipientUid
+          && request.resource.data.payerUid == request.auth.uid
+          && request.resource.data.recipientUid is string
+          && request.resource.data.recipientUid != request.auth.uid
+          && request.resource.data.recipientUid in tripDoc(tripId).data.memberUids
+          && request.resource.data.amountCents is int && request.resource.data.amountCents > 0
+          && request.resource.data.amountCents < 10000000000
+          && request.resource.data.amount == request.resource.data.amountCents / 100.0
+          && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.status == 'pending' && request.resource.data.createdAt == request.time;
+        allow update: if isMember(tripId)
+          && resource.data.status == 'pending' && resource.data.recipientUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy'])
+          && request.resource.data.status in ['confirmed', 'rejected']
+          && request.resource.data.reviewedAt == request.time && request.resource.data.reviewedBy == request.auth.uid;
+        allow delete: if false;
+      }
 
       match /expenses/{expenseId} {
         allow read: if isMember(tripId);
-        allow create, update: if isMember(tripId)
-          && request.resource.data.amount is number
-          && request.resource.data.amount >= 0
-          && request.resource.data.amount < 100000000;
-        allow delete: if isMember(tripId);
+        allow create: if canWriteExpense(tripId)
+          && request.resource.data.type == 'expense'
+          && request.resource.data.createdBy == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && !request.resource.data.keys().hasAny(['deleted', 'deletedAt', 'deletedBy'])
+          && validExpensePresentation(request.resource.data)
+          && validFinancials(request.resource.data, getAfter(/databases/$(database)/documents/trips/$(tripId)).data.members);
+        allow update: if canWriteExpense(tripId)
+          && resource.data.type == 'expense'
+          && resource.data.get('deleted', false) == false
+          && (owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data)
+            || resource.data.get('createdBy', '') == request.auth.uid)
+          && (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'title', 'amount', 'paidBy', 'payerAmounts', 'to', 'date', 'time', 'category', 'splits',
+              'note', 'splitType', 'personal', 'flagged', 'flagReasons', 'lastDraftId', 'financialProof',
+              'amountCents', 'financialVersion', 'financialSlots', 'financialIds', 'paidCents', 'splitValues', 'payerIndex'
+            ])
+            && validExpensePresentation(request.resource.data)
+            && validFinancials(request.resource.data, getAfter(/databases/$(database)/documents/trips/$(tripId)).data.members)
+            || (
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'deletedAt', 'deletedBy', 'lastDraftId'])
+              && request.resource.data.deleted == true
+              && request.resource.data.deletedAt == request.time
+              && request.resource.data.deletedBy == request.auth.uid
+            )
+          );
+        allow delete: if false;
       }
     }
   }

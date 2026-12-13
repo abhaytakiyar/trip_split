@@ -1,4 +1,9 @@
 import Papa from 'papaparse';
+import { createLocalOcrWorker } from './localOcr.js';
+
+const MAX_FILE_BYTES = 15 * 1024 * 1024;
+const MAX_PDF_PAGES = 30;
+const MAX_IMAGE_PIXELS = 20000000;
 
 const MONTHS = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, sept: 9, oct: 10, nov: 11, dec: 12 };
 const MON = '(jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*';
@@ -15,7 +20,10 @@ const pad = (n) => String(n).padStart(2, '0');
 const fullYear = (y) => { y = Number(y); return y < 100 ? 2000 + y : y; };
 
 function valid(y, m, d) {
-  return m >= 1 && m <= 12 && d >= 1 && d <= 31 && y > 1990 && y < 2100 ? `${y}-${pad(m)}-${pad(d)}` : null;
+  if (m < 1 || m > 12 || d < 1 || d > 31 || y <= 1990 || y >= 2100) return null;
+  const iso = `${y}-${pad(m)}-${pad(d)}`;
+  const date = new Date(`${iso}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
 /** Finds the first date in a string. Returns { iso, index, length } or null. */
@@ -123,10 +131,10 @@ function parseCSV(text) {
 
 /* ---------------------------- PDF / text ---------------------------- */
 
-const CREDIT_WORDS = /\b(credited|received|refund|reversal|cashback|deposit|salary|cr\.?)\b/i;
+const CREDIT_WORDS = /\b(credited|received|refund(?:ed)?|reversal|cashback|deposit|salary|cr\.?)\b/i;
 const DEBIT_WORDS = /\b(debited|spent|paid|sent|purchase|withdrawn|txn of|dr\.?)\b/i;
 
-function parseLines(lines) {
+function parseLines(lines, allowUndatedSms = false) {
   const dayFirst = detectDayFirst(lines.slice(0, 600));
   const out = [];
   let prevBalance = null;
@@ -135,6 +143,7 @@ function parseLines(lines) {
   for (const raw of lines) {
     const line = raw.replace(/\s+/g, ' ').trim();
     if (!line) continue;
+    if (/\b(failed|declined|unsuccessful|cancelled|canceled|rejected)\b/i.test(line)) continue;
     const d = findDate(line, dayFirst);
     const withoutDates = line.replace(ALL_DATES_RE, ' ');
     const amounts = [...withoutDates.matchAll(AMOUNT_RE)].map((m) => ({ txt: m[2], val: parseAmount(m[2]) })).filter((a) => a.val != null);
@@ -144,7 +153,8 @@ function parseLines(lines) {
       continue;
     }
     // Continuation line of a multi-line narration
-    if (!d || !amounts.length) {
+    const undatedSms = allowUndatedSms && !d && (DEBIT_WORDS.test(line) || CREDIT_WORDS.test(line)) && amounts.length > 0;
+    if ((!d && !undatedSms) || !amounts.length) {
       if (last && !d && !amounts.length && line.length < 80 && !/page \d|statement|balance|total/i.test(line) && last.description.length < 140) {
         last.description += ' ' + line;
       }
@@ -153,7 +163,9 @@ function parseLines(lines) {
 
     let amount = Math.abs(amounts[0].val);
     let isDebit;
-    if (amounts.length >= 2) {
+    if (undatedSms) {
+      isDebit = !CREDIT_WORDS.test(line);
+    } else if (amounts.length >= 2) {
       const balance = Math.abs(amounts[amounts.length - 1].val);
       if (prevBalance != null) {
         isDebit = balance < prevBalance;
@@ -178,33 +190,40 @@ function parseLines(lines) {
       .replace(/\b\d{9,}\b/g, ' ')
       .replace(/\s+/g, ' ')
       .trim() || 'Transaction';
-    last = { date: d.iso, description, amount, isDebit };
+    last = { date: d ? d.iso : null, description, amount, isDebit };
     if (amount > 0) out.push(last);
   }
   return out;
 }
 
-async function pdfToLines(buffer, password) {
+async function pdfToLines(buffer, password, recognizePage) {
   // Legacy build supports older iOS Safari versions
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const worker = await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url');
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   const pdf = await pdfjs.getDocument({ data: buffer, password }).promise;
+  if (pdf.numPages > MAX_PDF_PAGES) throw new Error(`PDFs may contain at most ${MAX_PDF_PAGES} pages.`);
   const lines = [];
-  for (let p = 1; p <= pdf.numPages; p++) {
-    const page = await pdf.getPage(p);
-    const content = await page.getTextContent();
-    const rows = new Map();
-    for (const it of content.items) {
-      if (!it.str?.trim()) continue;
-      const y = Math.round(it.transform[5] / 3) * 3;
-      if (!rows.has(y)) rows.set(y, []);
-      rows.get(y).push({ x: it.transform[4], s: it.str });
+  try {
+    for (let p = 1; p <= pdf.numPages; p++) {
+      const page = await pdf.getPage(p);
+      try {
+        const content = await page.getTextContent();
+        const rows = new Map();
+        for (const it of content.items) {
+          if (!it.str?.trim()) continue;
+          const y = Math.round(it.transform[5] / 3) * 3;
+          if (!rows.has(y)) rows.set(y, []);
+          rows.get(y).push({ x: it.transform[4], s: it.str });
+        }
+        const pageLines = [...rows.entries()]
+          .sort((a, b) => b[0] - a[0])
+          .map(([, items]) => items.sort((a, b) => a.x - b.x).map((i) => i.s).join('  '));
+        if (parseLines(pageLines).length) lines.push(...pageLines);
+        else lines.push(...await recognizePage(page, p, pdf.numPages));
+      } finally { page.cleanup(); }
     }
-    [...rows.entries()]
-      .sort((a, b) => b[0] - a[0])
-      .forEach(([, items]) => lines.push(items.sort((a, b) => a.x - b.x).map((i) => i.s).join('  ')));
-  }
+  } finally { await pdf.destroy(); }
   return lines;
 }
 
@@ -212,24 +231,55 @@ async function pdfToLines(buffer, password) {
  * Parse a bank / card statement file (CSV, PDF, TXT) entirely on-device.
  * Throws { code: 'PASSWORD' } if a PDF needs a password.
  */
-export async function parseStatement(file, password) {
+export async function parseStatement(file, password, options = {}) {
   const name = file.name.toLowerCase();
-  if (name.endsWith('.pdf') || file.type === 'application/pdf') {
-    try {
-      const lines = await pdfToLines(new Uint8Array(await file.arrayBuffer()), password);
+  if (file.size > MAX_FILE_BYTES) throw new Error('Choose a file at most 15 MB.');
+  let worker;
+  const recognize = async (image) => {
+    options.onOcr?.();
+    if (!worker) worker = await createLocalOcrWorker();
+    return (await worker.recognize(image)).data.text.split(/\r?\n/);
+  };
+  try {
+    if (name.endsWith('.pdf') || file.type === 'application/pdf') {
+      const lines = await pdfToLines(new Uint8Array(await file.arrayBuffer()), password, async (page, index, total) => {
+        options.onProgress?.(`Reading scanned PDF page ${index} of ${total}…`);
+        const viewport = page.getViewport({ scale: 2 });
+        if (viewport.width * viewport.height > MAX_IMAGE_PIXELS) throw new Error('Each scanned page must be at most 20 megapixels.');
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        try {
+          await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+          return await recognize(canvas);
+        } finally { canvas.width = 0; canvas.height = 0; }
+      });
       return parseLines(lines);
-    } catch (e) {
-      if (e?.name === 'PasswordException') {
-        const err = new Error(password ? 'Wrong password' : 'This PDF is password protected');
-        err.code = 'PASSWORD';
-        throw err;
-      }
-      throw e;
     }
+    if (/\.(jpe?g|png|webp)$/i.test(name) || ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      const image = await createImageBitmap(file);
+      const pixels = image.width * image.height;
+      image.close();
+      if (pixels > MAX_IMAGE_PIXELS) throw new Error('Images must be at most 20 megapixels.');
+      options.onProgress?.('Reading image on this device…');
+      return parseLines(await recognize(file));
+    }
+    if (!/\.(csv|txt)$/i.test(name) && !['text/csv', 'text/plain'].includes(file.type)) {
+      throw new Error('Choose a PDF, CSV, text file, JPEG, PNG or WebP image.');
+    }
+    const text = await file.text();
+    if (name.endsWith('.csv') || text.split('\n', 5).some((l) => (l.match(/,/g) || []).length >= 3)) return parseCSV(text);
+    return parseLines(text.split(/\r?\n/));
+  } catch (e) {
+    if (e?.name === 'PasswordException') {
+      const err = new Error(password ? 'Wrong password' : 'This PDF is password protected');
+      err.code = 'PASSWORD';
+      throw err;
+    }
+    throw e;
+  } finally {
+    if (worker) await worker.terminate();
   }
-  const text = await file.text();
-  if (name.endsWith('.csv') || text.split('\n', 5).some((l) => (l.match(/,/g) || []).length >= 3)) return parseCSV(text);
-  return parseLines(text.split(/\r?\n/));
 }
 
-export const parsePastedText = (text) => parseLines(text.split(/\r?\n/));
+export const parsePastedText = (text) => parseLines(text.split(/\r?\n/), true);

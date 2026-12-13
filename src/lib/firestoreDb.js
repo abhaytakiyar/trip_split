@@ -1,15 +1,25 @@
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot, orderBy, query,
-  serverTimestamp, updateDoc, where, writeBatch, runTransaction
+  collection, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, orderBy, query,
+  serverTimestamp, where, runTransaction, arrayUnion
 } from 'firebase/firestore';
-import { db } from '../firebase';
+import { auth, db } from '../firebase';
+import { canManageTrip, checkMemberLimit, tripRole } from './permissions';
+import { splitwiseDateUpdates } from './tripDates';
+import { enqueueExpenseDrafts, expenseSnapshot, sameExpense } from './offlineExpenses';
+import { normalizeProfile } from './profile';
+import { amountInCents } from './payments';
+import { todayISO } from './format';
+import { decodeExpense, encodeExpense } from './financialProof';
 
-const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 export const uid8 = () => Math.random().toString(36).slice(2, 10);
 
-function makeCode(len = 6) {
-  const bytes = crypto.getRandomValues(new Uint8Array(len));
-  return Array.from(bytes, (b) => CODE_CHARS[b % CODE_CHARS.length]).join('');
+function makeCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+function makeShortCode() {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint8Array(6)), (byte) => alphabet[byte % alphabet.length]).join('');
 }
 
 export function meAsMember(user) {
@@ -18,14 +28,14 @@ export function meAsMember(user) {
     name: user.displayName || user.email?.split('@')[0] || 'Me',
     uid: user.uid,
     photo: user.photoURL || null,
-    upi: ''
+    upi: user.upi || ''
   };
 }
 
 export function watchMyTrips(uid, cb) {
   const q = query(collection(db, 'trips'), where('memberUids', 'array-contains', uid));
   return onSnapshot(q, (snap) => {
-    const trips = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const trips = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => !t.deleted);
     trips.sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
     cb(trips);
   }, (e) => { console.error(e); cb([]); });
@@ -35,48 +45,207 @@ export function watchTrip(tripId, cb, onErr) {
   return onSnapshot(doc(db, 'trips', tripId), (d) => cb(d.exists() ? { id: d.id, ...d.data() } : null), onErr);
 }
 
-export function watchExpenses(tripId, cb) {
+export function watchAccountProfile(uid, onChange, onError) {
+  return onSnapshot(doc(db, 'users', uid), (snapshot) => onChange(snapshot.exists() ? snapshot.data() : null), onError);
+}
+
+export async function updateAccountProfile(uid, changes) {
+  if (auth.currentUser?.uid !== uid) throw new Error('Sign in as the account being edited.');
+  const profile = normalizeProfile(changes);
+  await setDoc(doc(db, 'users', uid), profile);
+  let trips;
+  try {
+    trips = await getDocs(query(collection(db, 'trips'), where('memberUids', 'array-contains', uid)));
+  } catch (error) {
+    throw new Error(`Profile saved, but trips could not be updated: ${error.message}. Retry saving when connected.`);
+  }
+  const failures = [];
+  for (const entry of trips.docs) {
+    try {
+      await runTransaction(db, async (tx) => {
+        const snapshot = await tx.get(entry.ref);
+        const trip = snapshot.data();
+        if (!trip || trip.deleted || !trip.memberUids.includes(uid)) return;
+        const index = trip.members.findIndex((member) => member.uid === uid);
+        if (index < 0) throw new Error('Your member record is missing.');
+        const members = [...trip.members];
+        members[index] = { ...members[index], ...profile };
+        if (['name', 'upi', 'photo'].every((key) => members[index][key] === trip.members[index][key])) return;
+        tx.update(entry.ref, { members, profileMemberIndex: index, profileUpdateId: makeCode() });
+      });
+    } catch (error) {
+      failures.push(`${entry.id}: ${error.message}`);
+    }
+  }
+  if (failures.length) throw new Error(`Profile saved, but ${failures.length} trip(s) could not be updated. Retry saving. Details: ${failures.join('; ')}`);
+}
+
+export function watchExpenses(tripId, cb, onError) {
   const q = query(collection(db, 'trips', tripId, 'expenses'), orderBy('date', 'desc'));
-  return onSnapshot(q, (snap) => cb(snap.docs.map((d) => ({ id: d.id, ...d.data() }))), (e) => console.error(e));
+  return onSnapshot(q, (snap) => {
+    let expenses;
+    try { expenses = snap.docs.filter((entry) => !entry.data().deleted).map((entry) => ({ id: entry.id, ...decodeExpense(entry.data()) })); }
+    catch (error) { onError(error); return; }
+    cb(expenses);
+  }, onError);
+}
+export function watchPayments(tripId, cb, onError) {
+  return onSnapshot(collection(db, 'trips', tripId, 'payments'), (snapshot) => cb(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), onError);
+}
+export async function recordPayment(trip, user, debt) {
+  const fromIndex = trip.members.findIndex((member) => member.id === debt.from && member.uid === user.uid);
+  const toIndex = trip.members.findIndex((member) => member.id === debt.to);
+  const recipient = trip.members[toIndex];
+  const amountCents = amountInCents(debt.amount);
+  if (fromIndex < 0 || !recipient?.uid || !trip.memberUids.includes(recipient.uid) || recipient.uid === user.uid) {
+    throw new Error('Both payer and recipient must be active trip members.');
+  }
+  if (amountCents === null || amountCents <= 0 || amountCents >= 10000000000) throw new Error('Enter a valid payment amount.');
+  await setDoc(doc(collection(db, 'trips', trip.id, 'payments')), {
+    paidBy: debt.from, to: debt.to, payerUid: user.uid, recipientUid: recipient.uid, fromIndex, toIndex,
+    amountCents, amount: amountCents / 100, date: todayISO(), status: 'pending', createdAt: serverTimestamp()
+  });
+}
+export async function reviewPayment(tripId, paymentId, uid, confirmed) {
+  if (auth.currentUser?.uid !== uid) throw new Error('Sign in before reviewing a payment.');
+  await updateDoc(doc(db, 'trips', tripId, 'payments', paymentId), {
+    status: confirmed ? 'confirmed' : 'rejected', reviewedBy: uid, reviewedAt: serverTimestamp()
+  });
 }
 
 export async function createTrip(user, data, extraNames = []) {
   const me = meAsMember(user);
   const members = [me, ...extraNames.filter(Boolean).map((name) => ({ id: uid8(), name, uid: null, photo: null, upi: '' }))];
+  checkMemberLimit(members.length);
   const tripRef = doc(collection(db, 'trips'));
   const code = makeCode();
-  const batch = writeBatch(db);
-  batch.set(tripRef, {
-    ...data,
-    joinCode: code,
-    createdBy: user.uid,
-    createdAt: serverTimestamp(),
-    memberUids: [user.uid],
-    members
+  const shortCode = makeShortCode();
+  const codeRef = doc(db, 'joinCodes', code);
+  const shortRef = doc(db, 'shortCodes', shortCode);
+  await runTransaction(db, async (tx) => {
+    const existing = await tx.get(codeRef);
+    const existingShort = await tx.get(shortRef);
+    if (existing.exists() || existingShort.exists()) throw new Error('Trip code already exists. Please try again.');
+    tx.set(tripRef, {
+      ...data,
+      joinCode: code,
+      shortCode,
+      createdBy: user.uid,
+      ownerId: user.uid,
+      adminUids: [],
+      createdAt: serverTimestamp(),
+      memberUids: [user.uid],
+      members
+    });
+    tx.set(codeRef, { tripId: tripRef.id, createdBy: user.uid });
+    tx.set(shortRef, { tripId: tripRef.id, createdBy: user.uid });
   });
-  batch.set(doc(db, 'joinCodes', code), { tripId: tripRef.id, createdBy: user.uid });
-  await batch.commit();
   return tripRef.id;
 }
 
-export const updateTrip = (tripId, data) => updateDoc(doc(db, 'trips', tripId), data);
-
-export async function deleteTrip(trip) {
-  const snap = await getDocs(collection(db, 'trips', trip.id, 'expenses'));
-  for (let i = 0; i < snap.docs.length; i += 450) {
-    const batch = writeBatch(db);
-    snap.docs.slice(i, i + 450).forEach((d) => batch.delete(d.ref));
-    await batch.commit();
-  }
-  await deleteDoc(doc(db, 'trips', trip.id));
-  if (trip.joinCode) await deleteDoc(doc(db, 'joinCodes', trip.joinCode)).catch(() => {});
+export async function updateTrip(tripId, data) {
+  const ref = doc(db, 'trips', tripId);
+  await runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists()) throw new Error('Trip not found');
+    tx.update(ref, data);
+  });
 }
+export const deleteTrip = (tripId) => updateTrip(tripId, {
+  deleted: true, deletedAt: serverTimestamp(), deletedBy: auth.currentUser.uid
+});
 
 export async function lookupCode(code) {
-  const snap = await getDoc(doc(db, 'joinCodes', code.trim().toUpperCase()));
+  code = code.trim().toUpperCase();
+  if (!/^[A-F0-9]{32}$/.test(code)) throw new Error('This invite has expired. Ask the trip owner or an admin for a new link.');
+  const snap = await getDoc(doc(db, 'joinCodes', code));
   if (!snap.exists()) return null;
+  await setDoc(doc(db, 'joinSessions', auth.currentUser.uid), { tripId: snap.data().tripId, code });
   const t = await getDoc(doc(db, 'trips', snap.data().tripId));
-  return t.exists() ? { id: t.id, ...t.data() } : null;
+  return t.exists() && !t.data().deleted ? { id: t.id, ...t.data() } : null;
+}
+
+export async function ensureInvite(trip) {
+  const code = makeCode();
+  const shortCode = makeShortCode();
+  const ref = doc(db, 'trips', trip.id);
+  return runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(ref);
+    if (!snapshot.exists()) throw new Error('Trip not found');
+    const current = snapshot.data();
+    const role = tripRole(current, auth.currentUser.uid);
+    if (!role) throw new Error('You no longer have access to this trip.');
+    const needsLink = !/^[A-F0-9]{32}$/.test(current.joinCode || '');
+    const needsShort = !/^[A-HJ-NP-Z2-9]{6}$/.test(current.shortCode || '');
+    if (!needsLink && !needsShort) return { ...trip, joinCode: current.joinCode, shortCode: current.shortCode };
+    if (!canManageTrip(role)) throw new Error('Ask the trip owner or an admin for a new invite link.');
+    if (needsShort && (await tx.get(doc(db, 'shortCodes', shortCode))).exists()) throw new Error('Invite code collision. Please try again.');
+    const updates = {};
+    if (needsLink) {
+      tx.set(doc(db, 'joinCodes', code), { tripId: trip.id, createdBy: auth.currentUser.uid });
+      updates.joinCode = code;
+    }
+    if (needsShort) {
+      tx.set(doc(db, 'shortCodes', shortCode), { tripId: trip.id, createdBy: auth.currentUser.uid });
+      updates.shortCode = shortCode;
+    }
+    tx.update(ref, updates);
+    return { ...trip, joinCode: updates.joinCode || current.joinCode, shortCode: updates.shortCode || current.shortCode };
+  });
+}
+
+export async function requestJoin(code, user, claimName) {
+  code = code.trim().toUpperCase();
+  if (!/^[A-HJ-NP-Z2-9]{6}$/.test(code)) throw new Error('Enter a valid six-character invite code.');
+  const match = await getDoc(doc(db, 'shortCodes', code));
+  if (!match.exists()) throw new Error('Invite code not found.');
+  const name = (user.displayName || user.email?.split('@')[0] || '').trim().slice(0, 80) || 'Traveller';
+  await setDoc(doc(db, 'trips', match.data().tripId, 'joinRequests', user.uid), {
+    createdBy: user.uid, name, claimName: claimName.trim(), code, status: 'pending', createdAt: serverTimestamp()
+  });
+  return match.data().tripId;
+}
+
+export function watchJoinRequest(tripId, uid, onChange, onError) {
+  return onSnapshot(doc(db, 'trips', tripId, 'joinRequests', uid), (snapshot) => onChange(snapshot.data()?.status), onError);
+}
+
+export function watchJoinRequests(tripId, onChange, onError) {
+  const requests = query(collection(db, 'trips', tripId, 'joinRequests'), where('status', '==', 'pending'));
+  return onSnapshot(requests, (snapshot) => onChange(snapshot.docs.map((entry) => ({ uid: entry.id, ...entry.data() }))), onError);
+}
+
+export async function reviewJoinRequest(tripId, requestUid, approve, guestId) {
+  const tripRef = doc(db, 'trips', tripId);
+  const requestRef = doc(db, 'trips', tripId, 'joinRequests', requestUid);
+  if (!approve) {
+    await updateDoc(requestRef, { status: 'rejected', reviewedBy: auth.currentUser.uid, reviewedAt: serverTimestamp() });
+    return;
+  }
+  await runTransaction(db, async (tx) => {
+    const tripSnap = await tx.get(tripRef);
+    const requestSnap = await tx.get(requestRef);
+    if (!tripSnap.exists() || !requestSnap.exists()) throw new Error('This request is no longer available.');
+    const trip = tripSnap.data();
+    const request = requestSnap.data();
+    if (!canManageTrip(tripRole(trip, auth.currentUser.uid))) throw new Error('Only the owner or an admin can approve requests.');
+    if (request.status !== 'pending' || request.code !== trip.shortCode) throw new Error('This request has expired.');
+    if (trip.memberUids.includes(requestUid)) throw new Error('This person is already a member.');
+    checkMemberLimit(trip.memberUids.length + 1);
+    const members = [...trip.members];
+    let index = members.findIndex((member) => member.uid === requestUid);
+    if (index < 0 && guestId) {
+      index = members.findIndex((member) => member.id === guestId && !member.uid);
+      if (index < 0) throw new Error('That guest was already claimed.');
+      members[index] = { ...members[index], uid: requestUid };
+    } else if (index < 0) {
+      checkMemberLimit(members.length + 1);
+      index = members.length;
+      members.push({ id: requestUid, name: request.name, uid: requestUid, photo: null, upi: '' });
+    }
+    tx.update(tripRef, { members, memberUids: [...trip.memberUids, requestUid], joinMemberIndex: index, approvedRequestUid: requestUid });
+    tx.update(requestRef, { status: 'approved', reviewedBy: auth.currentUser.uid, reviewedAt: serverTimestamp() });
+  });
 }
 
 /** Join a trip, optionally claiming an existing placeholder member (a friend added by name). */
@@ -86,29 +255,138 @@ export async function joinTrip(tripId, user, claimMemberId) {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error('Trip not found');
     const t = snap.data();
+    if (t.deleted) throw new Error('Trip not found');
     if (t.memberUids.includes(user.uid)) return;
     let members = [...t.members];
-    const idx = members.findIndex((m) => m.id === claimMemberId && !m.uid);
-    if (idx >= 0) {
+    checkMemberLimit(members.length);
+    checkMemberLimit(t.memberUids.length + 1);
+    let idx = members.findIndex((m) => m.uid === user.uid);
+    if (idx < 0 && claimMemberId) {
+      idx = members.findIndex((m) => m.id === claimMemberId && !m.uid);
+      if (idx < 0) throw new Error('That guest was already claimed. Choose another participant.');
       members[idx] = { ...members[idx], uid: user.uid, photo: members[idx].photo || user.photoURL || null };
-    } else {
-      members.push(meAsMember(user));
+    } else if (idx < 0) {
+      checkMemberLimit(members.length + 1);
+      idx = members.length;
+      members.push({ ...meAsMember(user), id: user.uid });
     }
-    tx.update(ref, { members, memberUids: [...t.memberUids, user.uid] });
+    tx.update(ref, { members, memberUids: [...t.memberUids, user.uid], joinMemberIndex: idx });
   });
 }
 
 const expCol = (tripId) => collection(db, 'trips', tripId, 'expenses');
 
-export const addExpense = (tripId, data) => addDoc(expCol(tripId), { ...data, createdAt: serverTimestamp() });
-export const updateExpense = (tripId, id, data) => updateDoc(doc(db, 'trips', tripId, 'expenses', id), data);
-export const deleteExpense = (tripId, id) => deleteDoc(doc(db, 'trips', tripId, 'expenses', id));
+function draftUser() {
+  const uid = auth.currentUser?.uid;
+  if (!uid) throw new Error('Sign in before saving an expense.');
+  return uid;
+}
 
-export async function addExpensesBulk(tripId, list) {
-  // Firestore batches cap at 500 writes
-  for (let i = 0; i < list.length; i += 450) {
-    const batch = writeBatch(db);
-    list.slice(i, i + 450).forEach((e) => batch.set(doc(expCol(tripId)), { ...e, createdAt: serverTimestamp() }));
-    await batch.commit();
+export async function addExpense(tripId, data) {
+  const uid = draftUser();
+  encodeExpense(data);
+  await enqueueExpenseDrafts([{
+    uid, tripId, expenseId: doc(expCol(tripId)).id, operationId: doc(expCol(tripId)).id,
+    action: 'create', data, base: null
+  }]);
+  return { queued: true };
+}
+
+export async function updateExpense(tripId, id, data, original) {
+  if (!original) throw new Error('Reopen the expense before editing it.');
+  encodeExpense({ ...original, ...data });
+  await enqueueExpenseDrafts([{
+    uid: draftUser(), tripId, expenseId: id, operationId: doc(expCol(tripId)).id,
+    action: 'update', data, base: expenseSnapshot(original)
+  }]);
+  return { queued: true };
+}
+
+export async function deleteExpense(tripId, id, original) {
+  if (!original) throw new Error('Reopen the expense before deleting it.');
+  await enqueueExpenseDrafts([{
+    uid: draftUser(), tripId, expenseId: id, operationId: doc(expCol(tripId)).id,
+    action: 'delete', data: null, base: expenseSnapshot(original)
+  }]);
+  return { queued: true };
+}
+
+export async function syncExpenseDraft(op) {
+  if (draftUser() !== op.uid) throw new Error('Sign in as the account that saved this expense.');
+  const ref = doc(db, 'trips', op.tripId, 'expenses', op.expenseId);
+  return runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(ref);
+    const current = snapshot.exists() ? decodeExpense(snapshot.data()) : null;
+    if (op.action === 'create') {
+      if (current?.clientDraftId === op.operationId) return { status: 'synced' };
+      if (current) return { status: 'conflict', current: expenseSnapshot(current) };
+      tx.set(ref, encodeExpense({ ...op.data, clientDraftId: op.operationId, createdAt: serverTimestamp() }));
+    } else {
+      if (current?.lastDraftId === op.operationId) return { status: 'synced' };
+      if (!current || current.deleted || !sameExpense(current, op.base)) {
+        return { status: 'conflict', current: expenseSnapshot(current) };
+      }
+      if (op.action === 'delete') tx.update(ref, { deleted: true, deletedAt: serverTimestamp(), deletedBy: op.uid, lastDraftId: op.operationId });
+      else if (op.action === 'update') tx.set(ref, encodeExpense({ ...current, ...op.data, lastDraftId: op.operationId }));
+      else throw new Error('Unknown expense draft action.');
+    }
+    return { status: 'synced' };
+  });
+}
+
+export async function changeTripAccess(tripId, action, targetUid) {
+  const ref = doc(db, 'trips', tripId);
+  const code = action === 'remove' || action === 'leave' ? makeCode() : null;
+  await runTransaction(db, async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error('Trip not found');
+    const trip = snap.data();
+    if (!trip.memberUids.includes(targetUid)) throw new Error('Member is no longer active');
+    const admins = trip.adminUids || [];
+    if (action === 'promote') tx.update(ref, { adminUids: [...new Set([...admins, targetUid])] });
+    else if (action === 'demote') tx.update(ref, { adminUids: admins.filter((uid) => uid !== targetUid) });
+    else if (action === 'transfer') tx.update(ref, {
+      ownerId: targetUid, adminUids: [...new Set([...admins.filter((uid) => uid !== targetUid), trip.ownerId])]
+    });
+    else if (action === 'remove' || action === 'leave') {
+      tx.set(doc(db, 'joinCodes', code), { tripId, createdBy: auth.currentUser.uid });
+      tx.update(ref, {
+        memberUids: trip.memberUids.filter((uid) => uid !== targetUid),
+        adminUids: admins.filter((uid) => uid !== targetUid),
+        joinCode: code
+      });
+    }
+    else throw new Error('Unknown membership action');
+  });
+}
+
+export async function addExpensesBulk(tripId, list, guests = [], options = {}) {
+  if (Object.prototype.hasOwnProperty.call(options, 'splitwiseDateRange')) {
+    if (list.length > 450) throw new Error('Import at most 450 Splitwise expenses');
+    const tripRef = doc(db, 'trips', tripId);
+    const expenseRefs = list.map(() => doc(expCol(tripId)));
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(tripRef);
+      if (!snap.exists()) throw new Error('Trip not found');
+      const trip = snap.data();
+      checkMemberLimit(trip.members.length + guests.length);
+      const uid = auth.currentUser?.uid;
+      const updates = splitwiseDateUpdates(trip, options.splitwiseDateRange, uid);
+      if (guests.length) {
+        if (!canManageTrip(tripRole(trip, uid))) throw new Error('Only trip owners and admins can add guests');
+        updates.members = arrayUnion(...guests);
+      }
+      if (Object.keys(updates).length) tx.update(tripRef, updates);
+      list.forEach((expense, index) => tx.set(expenseRefs[index], encodeExpense({ ...expense, createdAt: serverTimestamp() })));
+    });
+    return;
   }
+  if (guests.length) throw new Error('Adding guests requires an online Splitwise import.');
+  const uid = draftUser();
+  list.forEach(encodeExpense);
+  await enqueueExpenseDrafts(list.map((data) => ({
+    uid, tripId, expenseId: doc(expCol(tripId)).id, operationId: doc(expCol(tripId)).id,
+    action: 'create', data, base: null
+  })));
+  return { queued: true };
 }

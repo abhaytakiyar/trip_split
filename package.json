@@ -1,27 +1,32 @@
 {
   "name": "tripsplit",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
+    "predeploy": "node scripts/checkProductionConfig.js",
     "deploy": "vite build && firebase deploy"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
     "firebase": "^11.0.0",
     "lucide-react": "^0.460.0",
     "papaparse": "^5.4.1",
     "pdfjs-dist": "^4.8.69",
+    "read-excel-file": "^9.3.26",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^6.28.0",
-    "simple-icons": "^16.40.0"
+    "simple-icons": "^16.40.0",
+    "tesseract.js": "^6.0.1"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.3",
     "vite": "^5.4.11",
-    "vite-plugin-pwa": "^0.21.0"
+    "vite-plugin-pwa": "^0.21.0",
+    "vite-plugin-static-copy": "^2.3.2"
   }
 }

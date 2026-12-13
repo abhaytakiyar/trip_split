@@ -102,7 +102,7 @@ export default function Welcome({ user, onDone }) {
         <div className="welcome-steps">
           <div style={{ animationDelay: '0.15s' }}><span><Users size={18} /></span><div><b>Create a trip</b><small>Invite friends with a code or link</small></div></div>
           <div style={{ animationDelay: '0.3s' }}><span><FileUp size={18} /></span><div><b>Add or import spends</b><small>Type them in or drop a bank statement</small></div></div>
-          <div style={{ animationDelay: '0.45s' }}><span><HandCoins size={18} /></span><div><b>Settle in one tap</b><small>See who owes whom and pay via UPI</small></div></div>
+          <div style={{ animationDelay: '0.45s' }}><span><HandCoins size={18} /></span><div><b>See balances</b><small>See who owes whom</small></div></div>
         </div>
 
         <button className="btn primary block welcome-cta" onClick={() => { haptic(20); onDone(); }}>

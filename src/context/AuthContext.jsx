@@ -4,6 +4,8 @@ import {
   signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, sendPasswordResetEmail
 } from 'firebase/auth';
 import { auth, googleProvider, firebaseConfigured } from '../firebase';
+import { watchDemoProfile } from '../lib/demoDb';
+import { watchAccountProfile } from '../lib/firestoreDb';
 
 const AuthCtx = createContext(null);
 export const useAuth = () => useContext(AuthCtx);
@@ -13,10 +15,23 @@ const demoUser = (name = 'Abhay') => ({ uid: 'demo-user', displayName: name, ema
 
 function DemoAuthProvider({ children }) {
   const [user, setUser] = useState(() => (localStorage.getItem(DEMO_KEY) ? demoUser(localStorage.getItem(DEMO_KEY)) : null));
+  const [demoProfile, setDemoProfile] = useState(null);
   const [freshLogin, setFreshLogin] = useState(false);
+  const uid = user?.uid;
+  useEffect(() => {
+    if (!uid) { setDemoProfile(null); return; }
+    let active = true;
+    const unsubscribe = watchDemoProfile(user, (profile) => {
+      if (!active) return;
+      setDemoProfile(profile);
+      setUser((current) => current?.uid === uid && (current.displayName !== profile.name || current.photoURL !== profile.photo)
+        ? { ...current, displayName: profile.name, photoURL: profile.photo } : current);
+    });
+    return () => { active = false; unsubscribe(); };
+  }, [uid]);
   const login = async (name) => { localStorage.setItem(DEMO_KEY, name); setUser(demoUser(name)); setFreshLogin(true); };
   const value = {
-    user, loading: false, demo: true, freshLogin, dismissWelcome: () => setFreshLogin(false),
+    user, demoProfile, loading: false, demo: true, freshLogin, dismissWelcome: () => setFreshLogin(false),
     google: () => login('Abhay'),
     emailIn: () => login('Abhay'),
     emailUp: (name) => login(name || 'Abhay'),
@@ -32,6 +47,7 @@ export function AuthProvider({ children }) {
 
 function FirebaseAuthProvider({ children }) {
   const [user, setUser] = useState(undefined);
+  const [profileState, setProfileState] = useState({ uid: null, profile: undefined, error: '' });
   const [freshLogin, setFreshLogin] = useState(false);
   const prev = useRef(undefined);
 
@@ -45,9 +61,20 @@ function FirebaseAuthProvider({ children }) {
       setUser(u);
     });
   }, []);
+  useEffect(() => {
+    if (!user?.uid) { setProfileState({ uid: null, profile: undefined, error: '' }); return undefined; }
+    const uid = user.uid;
+    setProfileState({ uid, profile: undefined, error: '' });
+    return watchAccountProfile(uid, (profile) => setProfileState({ uid, profile, error: '' }),
+      (error) => setProfileState({ uid, profile: undefined, error: error.message }));
+  }, [user?.uid]);
 
+  const accountProfile = profileState.uid === user?.uid ? profileState.profile : undefined;
+  const profileError = profileState.uid === user?.uid ? profileState.error : '';
   const value = {
-    user,
+    user: user && accountProfile ? { ...user, uid: user.uid, email: user.email, metadata: user.metadata,
+      displayName: accountProfile.name, photoURL: accountProfile.photo, upi: accountProfile.upi } : user,
+    accountProfile, profileError,
     loading: user === undefined,
     freshLogin,
     dismissWelcome: () => setFreshLogin(false),

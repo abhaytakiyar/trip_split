@@ -1,8 +1,11 @@
+import { paymentsOf } from './payments.js';
+
 /** Returns { memberId: owedAmount } for one expense. */
 export function shareOf(exp) {
   const splits = exp.splits || {};
   const ids = Object.keys(splits).filter((k) => Number(splits[k]) > 0);
-  if (!ids.length || exp.personal) return { [exp.paidBy]: exp.amount };
+  if (exp.personal) return paymentsOf(exp);
+  if (!ids.length) return { [exp.paidBy]: exp.amount };
   if (exp.splitType === 'exact') {
     return Object.fromEntries(ids.map((id) => [id, Number(splits[id])]));
   }
@@ -21,8 +24,10 @@ export function computeBalances(members, expenses) {
       net[e.to] = (net[e.to] || 0) - e.amount;
       continue;
     }
-    paid[e.paidBy] = (paid[e.paidBy] || 0) + e.amount;
-    net[e.paidBy] = (net[e.paidBy] || 0) + e.amount;
+    for (const [id, amount] of Object.entries(paymentsOf(e))) {
+      paid[id] = (paid[id] || 0) + amount;
+      net[id] = (net[id] || 0) + amount;
+    }
     for (const [id, amt] of Object.entries(shareOf(e))) {
       net[id] = (net[id] || 0) - amt;
       consumed[id] = (consumed[id] || 0) + amt;

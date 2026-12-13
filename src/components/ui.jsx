@@ -1,14 +1,55 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { X, Sun, Moon, SunMoon } from 'lucide-react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { X, Sun, Moon, SunMoon, ChevronDown } from 'lucide-react';
 import { colorFor, initials, haptic } from '../lib/format';
+import { RELEASE_NOTES } from '../lib/releaseNotes';
 import { getThemePref, setThemePref } from '../lib/theme';
+import FeedbackForm from './FeedbackForm';
 
 const THEME_OPTS = [['system', 'Auto', SunMoon], ['light', 'Light', Sun], ['dark', 'Dark', Moon]];
 
-export const APP_VERSION = `v${__APP_VERSION__.split('.').slice(0, 2).join('.')}`;
+const shortVersion = (version) => `v${version.split('.').slice(0, 2).join('.')}`;
+export const APP_VERSION = shortVersion(__APP_VERSION__);
+
+export function ReleaseHistory({ releases = RELEASE_NOTES }) {
+  return (
+    <ol className="release-history">
+      {releases.map((release, index) => (
+        <li className="release-entry" key={release.version}>
+          <details open={index === 0}>
+            <summary className="release-heading">
+              <strong><span aria-hidden="true">✨ </span>{shortVersion(release.version)}</strong>
+              {index === 0 && <span className="release-latest">Latest</span>}
+              {release.date && <time className="muted small" dateTime={release.date}>{release.date}</time>}
+              <ChevronDown className="release-chevron" size={18} aria-hidden="true" />
+            </summary>
+            <ul className="release-changes">
+              {release.changes.map((change) => <li key={change}>{change}</li>)}
+            </ul>
+          </details>
+        </li>
+      ))}
+    </ol>
+  );
+}
 
 export function VersionTag() {
-  return <span className="version-tag" title={`TripSplit ${__APP_VERSION__}`}>{APP_VERSION}</span>;
+  const [open, setOpen] = useState(false);
+  const trigger = useRef(null);
+  const close = () => { setOpen(false); trigger.current?.focus(); };
+  return (
+    <>
+      <button ref={trigger} type="button" className="icon-btn version-tag" title={`TripSplit ${APP_VERSION} release notes`}
+        aria-label={`Release notes for TripSplit ${APP_VERSION}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
+        {APP_VERSION}
+      </button>
+      <Sheet open={open} onClose={close} title="Release notes" autoFocusClose>
+        <div className="stack release-notes">
+          <ReleaseHistory />
+          <FeedbackForm />
+        </div>
+      </Sheet>
+    </>
+  );
 }
 
 export function AppFooter() {
@@ -53,7 +94,7 @@ export function Avatar({ member, size = 36 }) {
     : <span className="avatar" style={style}>{initials(member.name)}</span>;
 }
 
-export function Sheet({ open, onClose, title, children, tall }) {
+export function Sheet({ open, onClose, title, children, tall, autoFocusClose = false, closeDisabled = false }) {
   useEffect(() => {
     if (!open) return;
     const prev = document.body.style.overflow;
@@ -65,14 +106,27 @@ export function Sheet({ open, onClose, title, children, tall }) {
   if (!open) return null;
   return (
     <div className="sheet-backdrop" onClick={onClose}>
-      <div className={`sheet ${tall ? 'tall' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+      <div className={`sheet ${tall ? 'tall' : ''}`} onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label={title}>
         <div className="sheet-grip" />
         <div className="sheet-head">
           <h3>{title}</h3>
-          <button className="icon-btn" onClick={onClose} aria-label="Close"><X size={20} /></button>
+          <button className="icon-btn" onClick={onClose} disabled={closeDisabled} aria-label="Close" autoFocus={autoFocusClose}><X size={20} /></button>
         </div>
         <div className="sheet-body">{children}</div>
       </div>
+    </div>
+  );
+}
+
+export function ActionConfirmation({ message, detail, confirmLabel, busy, onConfirm, onCancel, destructive = true }) {
+  return (
+    <div className="stack">
+      <p>{message}</p>
+      {detail && <p className="muted small">{detail}</p>}
+      <button type="button" className={`btn ${destructive ? 'danger' : 'primary'} block`} disabled={busy} onClick={onConfirm}>
+        {busy ? 'Please wait…' : confirmLabel}
+      </button>
+      <button type="button" className="btn ghost block" autoFocus disabled={busy} onClick={onCancel}>Cancel</button>
     </div>
   );
 }

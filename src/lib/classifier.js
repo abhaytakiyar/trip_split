@@ -49,7 +49,7 @@ export function cleanMerchant(raw = '') {
   let s = raw.replace(/\s+/g, ' ').trim();
   const upi = s.match(/UPI[-/ ](?:[A-Z]{2,4}[-/ ])?\d{6,}[-/ ]([^/@\-]+)/i) || s.match(/UPI[-/ ]([^/@\-\d][^/@\-]+)/i);
   // SMS style: "...debited ... to VPA blinkit@icici" / "spent ... at STARBUCKS on ..."
-  const sms = /debited|spent|paid|sent/i.test(s) && s.match(/\b(?:to|at|towards)\s+(?:vpa\s+)?([a-z][\w.&' -]{1,40}?)(?:@|\s+on\b|\s+ref|\.\s|\.$|$)/i);
+  const sms = /debited|spent|paid|sent|\btxn of\b/i.test(s) && s.match(/\b(?:to|at|towards)\s+(?:vpa\s+)?([a-z][\w.&' -]{1,40}?)(?:@|\s+on\b|\s+ref|\.\s|\.$|$)/i);
   if (upi) s = upi[1];
   else if (sms) s = sms[1];
   else {

@@ -1,30 +1,42 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { Trash2, Flag, Check } from 'lucide-react';
 import { CATEGORIES, categorize } from '../lib/classifier';
 import { addExpense, deleteExpense, updateExpense } from '../lib/db';
 import { money, todayISO, nowTime, haptic } from '../lib/format';
-import { Avatar, Sheet, useToast } from './ui';
+import { exactSplitsMatch, validatePayerAmounts } from '../lib/payments';
+import { formatCurrencyInput } from '../lib/currencyInput';
+import { calendarDate } from '../lib/calendar';
+import CurrencyInput from './CurrencyInput';
+import DatePicker from './DatePicker';
+import { ActionConfirmation, Avatar, Sheet, useToast } from './ui';
 
 export default function ExpenseSheet({ open, onClose, trip, me, uid, expense, preset }) {
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const close = (result) => { setConfirmingDelete(false); onClose(result); };
   return (
-    <Sheet open={open} onClose={onClose} tall
-      title={expense ? 'Edit' : (preset?.type === 'settlement' ? 'Record payment 💸' : 'Add expense 🧾')}>
-      {open && <ExpenseForm key={expense?.id || 'new'} {...{ onClose, trip, me, uid, expense, preset }} />}
+    <Sheet open={open} onClose={close} tall
+      title={confirmingDelete ? 'Delete expense' : expense ? 'Edit' : (preset?.type === 'settlement' ? 'Record payment 💸' : 'Add expense 🧾')}>
+      {open && <ExpenseForm key={expense?.id || 'new'} {...{ trip, me, uid, expense, preset, confirmingDelete, setConfirmingDelete }} onClose={close} />}
     </Sheet>
   );
 }
 
-function ExpenseForm({ onClose, trip, me, uid, expense, preset }) {
+function ExpenseForm({ onClose, trip, me, uid, expense, preset, confirmingDelete, setConfirmingDelete }) {
   const toast = useToast();
-  const members = trip.members;
+  const members = expense ? trip.members : trip.members.filter((m) => !m.uid || trip.memberUids.includes(m.uid));
   const allIds = members.map((m) => m.id);
   const init = expense || preset || {};
+  const originalExpense = useRef(expense);
   const [type] = useState(init.type || 'expense');
   const [amount, setAmount] = useState(init.amount ? String(init.amount) : '');
   const [title, setTitle] = useState(init.title || '');
   const [category, setCategory] = useState(init.category || 'food');
   const [catTouched, setCatTouched] = useState(Boolean(expense));
   const [paidBy, setPaidBy] = useState(init.paidBy || me?.id || allIds[0]);
+  const [multiplePayers, setMultiplePayers] = useState(Boolean(init.payerAmounts && Object.keys(init.payerAmounts).length > 1));
+  const [payerAmounts, setPayerAmounts] = useState(() => Object.fromEntries(
+    Object.entries(init.payerAmounts || {}).map(([id, value]) => [id, String(value)])
+  ));
   const [to, setTo] = useState(init.to || allIds.find((id) => id !== (init.paidBy || me?.id)));
   const [date, setDate] = useState(init.date || clampToday(trip));
   const [time, setTime] = useState(expense ? (expense.time || '') : (init.time || nowTime()));
@@ -38,7 +50,9 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset }) {
 
   const amt = Number(amount) || 0;
   const exactSum = useMemo(() => Object.values(splits).reduce((a, v) => a + (Number(v) || 0), 0), [splits]);
+  const payerSum = useMemo(() => Object.values(payerAmounts).reduce((a, v) => a + (Number(v) || 0), 0), [payerAmounts]);
   const selected = allIds.filter((id) => Number(splits[id]) > 0);
+  const exactMatches = exactSplitsMatch(amount, Object.fromEntries(selected.map((id) => [id, splits[id]])));
 
   const onTitle = (v) => {
     setTitle(v);
@@ -63,51 +77,75 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset }) {
   const save = async (e) => {
     e.preventDefault();
     if (!amt) return toast('Enter an amount', 'err');
+    if (!calendarDate(date)) return toast('Choose a valid expense date', 'err');
     let data;
     if (type === 'settlement') {
       if (paidBy === to) return toast('Pick two different people', 'err');
       data = { type, title: 'Settlement', amount: amt, paidBy, to, date, time, category: 'other', splits: {}, note };
     } else {
       if (!personal && !selected.length) return toast('Select at least one person', 'err');
-      if (!personal && splitType === 'exact' && Math.abs(exactSum - amt) > 0.01) return toast(`Splits add to ${money(exactSum, trip.currency)}, not ${money(amt, trip.currency)}`, 'err');
+      if (!personal && splitType === 'exact' && !exactMatches) return toast(`Splits add to ${money(exactSum, trip.currency)}, not ${money(amt, trip.currency)}`, 'err');
+      let contributions = null;
+      if (multiplePayers) {
+        try { contributions = validatePayerAmounts(amount, payerAmounts); }
+        catch (err) { return toast(err.message, 'err'); }
+      }
       const cleanSplits = Object.fromEntries(selected.map((id) => [id, Number(splits[id])]));
       data = {
-        type, title: title.trim() || CATEGORIES[category].label, amount: amt, paidBy, date, time, category, note,
+        type, title: title.trim() || CATEGORIES[category].label, amount: amt,
+        paidBy: contributions ? Object.keys(contributions)[0] : paidBy, date, time, category, note,
         splitType, splits: cleanSplits, personal
       };
+      if (contributions || expense?.payerAmounts) data.payerAmounts = contributions;
       if (!expense) Object.assign(data, { source: 'manual', flagged: false, flagReasons: [] });
       if (personal && expense?.flagged) data.flagged = false;
     }
     setBusy(true);
     try {
-      if (expense) await updateExpense(trip.id, expense.id, data);
-      else await addExpense(trip.id, { ...data, createdBy: uid });
+      const result = expense
+        ? await updateExpense(trip.id, expense.id, data, originalExpense.current)
+        : await addExpense(trip.id, { ...data, createdBy: uid });
       haptic(20);
-      toast(type === 'settlement' ? 'Payment recorded 🤝' : 'Saved ✅');
+      toast(result?.queued ? 'Saved on this device · waiting to sync' : type === 'settlement' ? 'Payment recorded 🤝' : 'Saved ✅');
       onClose(type === 'settlement' ? 'settled' : 'saved');
     } catch (err) { toast(err.message, 'err'); setBusy(false); }
   };
 
   const remove = async () => {
-    if (!confirm('Delete this?')) return;
-    await deleteExpense(trip.id, expense.id);
-    toast('Deleted 🗑️');
-    onClose();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const result = await deleteExpense(trip.id, expense.id, originalExpense.current);
+      toast(result?.queued ? 'Deletion saved on this device · waiting to sync' : 'Deleted 🗑️');
+      onClose();
+    } catch (err) { toast(err.message, 'err'); setBusy(false); }
   };
 
   const perHead = selected.length ? amt / selected.length : 0;
+
+  if (confirmingDelete) return (
+    <ActionConfirmation message={<>Delete <b>{expense.title}</b>?</>}
+      detail="It will be removed from trip balances. The record will be retained."
+      confirmLabel="Delete expense" busy={busy} onConfirm={remove} onCancel={() => setConfirmingDelete(false)} />
+  );
 
   return (
     <form onSubmit={save} className="stack">
       {expense?.flagged && (
         <div className="flag-banner"><Flag size={16} /> Looks personal: {expense.flagReasons?.join(', ')}
-          <button type="button" className="link" onClick={() => updateExpense(trip.id, expense.id, { flagged: false }).then(() => onClose())}>It's a trip expense</button>
+          <button type="button" className="link" onClick={async () => {
+            try {
+              const result = await updateExpense(trip.id, expense.id, { flagged: false }, originalExpense.current);
+              if (result?.queued) toast('Saved on this device · waiting to sync');
+              onClose();
+            } catch (error) { toast(error.message, 'err'); }
+          }}>It's a trip expense</button>
         </div>
       )}
       <div className="amount-input">
         <span>{trip.currency}</span>
-        <input autoFocus={!expense} type="number" inputMode="decimal" step="0.01" min="0" placeholder="0" value={amount} onChange={(e) => setAmount(e.target.value)}
-          style={{ width: `${Math.max(amount.length, 1) + 1}ch` }} />
+        <CurrencyInput autoFocus={!expense} aria-label="Amount" placeholder="0" currency={trip.currency} value={amount} onChange={setAmount}
+          style={{ width: `${Math.max(formatCurrencyInput(amount, trip.currency).length, 1) + 1}ch` }} />
       </div>
 
       {type === 'settlement' ? (
@@ -127,12 +165,39 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset }) {
               </button>
             ))}
           </div>
-          <MemberPick label="Paid by" members={members} value={paidBy} onChange={setPaidBy} />
+          <div className="field">
+            <div className="row between">
+              <span>Paid by</span>
+              <div className="seg">
+                <button type="button" className={!multiplePayers ? 'on' : ''} onClick={() => setMultiplePayers(false)}>One person</button>
+                <button type="button" className={multiplePayers ? 'on' : ''} onClick={() => {
+                  if (!Object.keys(payerAmounts).length) setPayerAmounts({ [paidBy]: amount });
+                  setMultiplePayers(true);
+                }}>Multiple</button>
+              </div>
+            </div>
+            {multiplePayers ? (
+              <>
+                <p className="muted small">Enter how much each person paid. The amounts must add up to the total.</p>
+                <div className="split-list">
+                  {members.map((m) => (
+                    <label className="split-row on" key={m.id}>
+                      <span className="split-who"><Avatar member={m} size={28} /> {m.name}{m.id === me?.id && ' (you)'}</span>
+                      <CurrencyInput className="input mini" currency={trip.currency}
+                        aria-label={`Amount paid by ${m.name}`} value={payerAmounts[m.id] || ''}
+                        onChange={(value) => setPayerAmounts((current) => ({ ...current, [m.id]: value }))} />
+                    </label>
+                  ))}
+                </div>
+                <p className="muted small">{money(payerSum, trip.currency)} of {money(amt, trip.currency)} paid</p>
+              </>
+            ) : <MemberPick label="Choose one person" members={members} value={paidBy} onChange={setPaidBy} />}
+          </div>
         </>
       )}
 
       <div className="grid2">
-        <label className="field"><span>Date</span><input className="input" type="date" value={date} onChange={(e) => setDate(e.target.value)} required /></label>
+        <DatePicker label="Date" value={date} onChange={setDate} required />
         <label className="field"><span>Time</span><input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
       </div>
 
@@ -162,16 +227,20 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset }) {
                         <Avatar member={m} size={28} /> {m.name}{m.id === me?.id && ' (you)'}
                       </button>
                       {splitType === 'equal' && on && <span className="muted small">{money(perHead, trip.currency)}</span>}
-                      {splitType !== 'equal' && (
-                        <input className="input mini" type="number" inputMode="decimal" min="0" step={splitType === 'shares' ? '1' : '0.01'}
-                          value={splits[m.id]} onChange={(e) => setSplits({ ...splits, [m.id]: e.target.value })} />
+                      {splitType === 'exact' && (
+                        <CurrencyInput className="input mini" currency={trip.currency} aria-label={`Share for ${m.name}`}
+                          value={splits[m.id]} onChange={(value) => setSplits({ ...splits, [m.id]: value })} />
+                      )}
+                      {splitType === 'shares' && (
+                        <input className="input mini" type="number" inputMode="numeric" min="0" step="1"
+                          aria-label={`Shares for ${m.name}`} value={splits[m.id]} onChange={(e) => setSplits({ ...splits, [m.id]: e.target.value })} />
                       )}
                     </div>
                   );
                 })}
               </div>
               {splitType === 'exact' && (
-                <p className={`small ${Math.abs(exactSum - amt) > 0.01 ? 'error' : 'ok'}`}>
+                <p className={`small ${exactMatches ? 'ok' : 'error'}`}>
                   {money(exactSum, trip.currency)} of {money(amt, trip.currency)} · {money(amt - exactSum, trip.currency)} left
                 </p>
               )}
@@ -182,7 +251,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset }) {
 
       <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
       <div className="row gap">
-        {expense && <button type="button" className="btn danger" onClick={remove}><Trash2 size={18} /></button>}
+        {expense && <button type="button" className="btn danger" aria-label="Delete expense" disabled={busy} onClick={() => setConfirmingDelete(true)}><Trash2 size={18} /></button>}
         <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
     </form>

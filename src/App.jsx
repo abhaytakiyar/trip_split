@@ -7,6 +7,9 @@ import Login from './pages/Login';
 import Home from './pages/Home';
 import Trip from './pages/Trip';
 import Join from './pages/Join';
+import ExpenseSync from './components/ExpenseSync';
+import ReleaseNotice from './components/ReleaseNotice';
+import UpdateBanner from './components/UpdateBanner';
 
 function Guard({ children }) {
   const { user, loading, freshLogin, dismissWelcome } = useAuth();
@@ -14,7 +17,7 @@ function Guard({ children }) {
   if (loading) return <div className="splash"><div className="logo-orb">✈️</div></div>;
   if (!user) return <Navigate to="/login" state={{ from: loc.pathname }} replace />;
   if (freshLogin) return <Welcome user={user} onDone={dismissWelcome} />;
-  return children;
+  return <>{children}<ReleaseNotice key={user.uid} uid={user.uid} /><UpdateBanner /></>;
 }
 
 function DemoBanner() {
@@ -25,6 +28,7 @@ export default function App() {
   return (
     <AuthProvider>
       <ToastProvider>
+        <ExpenseSync>
         {!firebaseConfigured && <DemoBanner />}
         <Routes>
           <Route path="/login" element={<Login />} />
@@ -33,6 +37,7 @@ export default function App() {
           <Route path="/join/:code" element={<Guard><Join /></Guard>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
+        </ExpenseSync>
       </ToastProvider>
     </AuthProvider>
   );

@@ -1,20 +1,25 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
-  ArrowLeft, Plus, FileUp, HandCoins, ListOrdered, Scale, PieChart, Users, Search, Flag, Share2, Copy,
-  Download, Trash2, Pencil, UserPlus, X, LogOut, Camera
+  ArrowLeft, Plus, FileUp, ListOrdered, Scale, PieChart, Users, Search, Flag, Share2, Copy,
+  Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { watchTrip, watchExpenses, updateTrip, deleteTrip, addExpense, uid8 } from '../lib/db';
+import { watchTrip, watchExpenses, watchPayments, recordPayment, reviewPayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, watchJoinRequests, reviewJoinRequest, uid8 } from '../lib/db';
 import { computeBalances, simplifyDebts, shareOf } from '../lib/balances';
+import { confirmedSettlements, paymentsOf } from '../lib/payments';
+import { tripRole, tripIsReadOnly, canManageTrip, canEditExpense, checkMemberLimit } from '../lib/permissions';
+import { shareTripInvite } from '../lib/shareTrip';
 import { CATEGORIES } from '../lib/classifier';
-import { money, prettyDate, prettyTime, dayLabel, daysBetween, todayISO, nowTime, downloadCSV, haptic, tripBg } from '../lib/format';
-import { compressImage } from '../lib/image';
-import { Avatar, Donut, Empty, Sheet, useToast, Confetti, ThemePicker, AppFooter } from '../components/ui';
+import { money, prettyDate, prettyTime, dayLabel, daysBetween, todayISO, downloadCSV, haptic, tripBg } from '../lib/format';
+import { ActionConfirmation, Avatar, Donut, Empty, Sheet, useToast, Confetti, AppFooter } from '../components/ui';
 import ExpenseSheet from '../components/ExpenseSheet';
 import ImportSheet from '../components/ImportSheet';
 import TripForm from '../components/TripForm';
-import PaySheet from '../components/PaySheet';
+import ProfileSheet from '../components/ProfileSheet';
+import CurrencyInput from '../components/CurrencyInput';
+import { useExpenseDrafts } from '../components/ExpenseSync';
+import { overlayExpenseDrafts } from '../lib/offlineExpenses';
 
 const TABS = [
   ['feed', 'Timeline', ListOrdered],
@@ -23,26 +28,61 @@ const TABS = [
   ['crew', 'Crew', Users]
 ];
 
+function payerNames(expense, byId, me) {
+  return Object.keys(paymentsOf(expense)).map((id) => id === me?.id ? 'You' : (byId[id]?.name || 'Unknown member')).join(', ');
+}
+
 export default function Trip() {
   const { id } = useParams();
-  const { user } = useAuth();
+  const { user, demo, demoProfile } = useAuth();
   const nav = useNavigate();
   const toast = useToast();
-  const [trip, setTrip] = useState(undefined);
-  const [expenses, setExpenses] = useState([]);
+  const [storedTrip, setTrip] = useState(undefined);
+  const [serverExpenses, setExpenses] = useState([]);
+  const [expenseError, setExpenseError] = useState('');
+  const [payments, setPayments] = useState([]);
+  const [paymentsLoaded, setPaymentsLoaded] = useState(false);
+  const [paymentError, setPaymentError] = useState('');
+  const drafts = useExpenseDrafts();
   const [tab, setTab] = useState('feed');
   const [sheet, setSheet] = useState(null);
   const [editing, setEditing] = useState(null);
   const [preset, setPreset] = useState(null);
   const [fab, setFab] = useState(false);
   const [party, setParty] = useState(0);
-  const [paying, setPaying] = useState(null);
+  const [busyTripAction, setBusyTripAction] = useState(false);
+  const [pendingTripAction, setPendingTripAction] = useState(null);
+  const settingsTrigger = useRef(null);
 
+  const trip = useMemo(() => {
+    if (!storedTrip || !demo || !demoProfile) return storedTrip;
+    return {
+      ...storedTrip,
+      members: storedTrip.members.map((member) => member.uid === user.uid ? { ...member, ...demoProfile } : member)
+    };
+  }, [storedTrip, demo, demoProfile, user.uid]);
+  const expenses = useMemo(() => [
+    ...overlayExpenseDrafts(serverExpenses, drafts, id),
+    ...confirmedSettlements(payments)
+  ].sort((a, b) => (b.date || '').localeCompare(a.date || '')), [serverExpenses, drafts, id, payments]);
   useEffect(() => watchTrip(id, setTrip, () => setTrip(null)), [id]);
-  const isMember = trip?.memberUids?.includes(user.uid);
-  useEffect(() => (isMember ? watchExpenses(id, setExpenses) : undefined), [id, isMember]);
+  const isMember = !trip?.deleted && trip?.memberUids?.includes(user.uid);
+  useEffect(() => {
+    setExpenses([]); setExpenseError('');
+    if (!isMember) return undefined;
+    return watchExpenses(id, (items) => { setExpenses(items); setExpenseError(''); }, (error) => setExpenseError(error.message));
+  }, [id, isMember]);
+  useEffect(() => {
+    setPayments([]); setPaymentError(''); setPaymentsLoaded(false);
+    if (!isMember) return undefined;
+    return watchPayments(id, (items) => { setPayments(items); setPaymentsLoaded(true); },
+      (error) => { setPaymentError(error.message); setPaymentsLoaded(true); });
+  }, [id, isMember]);
 
   const me = trip?.members.find((m) => m.uid === user.uid);
+  const readOnly = tripIsReadOnly(trip);
+  const role = readOnly ? null : tripRole(trip, user.uid);
+  const canManage = canManageTrip(role);
   const byId = useMemo(() => Object.fromEntries((trip?.members || []).map((m) => [m.id, m])), [trip]);
   const bal = useMemo(() => (trip ? computeBalances(trip.members, expenses) : null), [trip, expenses]);
   const debts = useMemo(() => (bal ? simplifyDebts(bal.net) : []), [bal]);
@@ -61,22 +101,60 @@ export default function Trip() {
     if (result === 'settled' && simplifyDebts(computeBalances(trip.members, expenses).net).length <= 1) setParty(Date.now());
   };
   const open = (name, opts = {}) => { haptic(); setFab(false); setEditing(opts.expense || null); setPreset(opts.preset || null); setSheet(name); };
+  const closeSettings = () => { setPendingTripAction(null); setSheet(null); settingsTrigger.current?.focus(); };
 
-  const recordPaid = async (d) => {
-    await addExpense(trip.id, {
-      type: 'settlement', title: 'Settlement', amount: d.amount, paidBy: d.from, to: d.to, date: todayISO(), time: nowTime(),
-      category: 'other', splits: {}, note: 'Paid via UPI', createdBy: user.uid
+  const exportCSV = () => {
+    const names = Object.fromEntries(trip.members.map((m) => [m.id, m.name]));
+    const rows = [['Date', 'Title', 'Category', 'Amount', 'Currency', 'Paid by', 'Type', 'Personal', 'Flagged', ...trip.members.map((m) => `Share: ${m.name}`)]];
+    [...expenses].reverse().forEach((e) => {
+      const s = e.type === 'settlement' ? {} : shareOf(e);
+      const payers = Object.entries(paymentsOf(e));
+      const paidBy = payers.length === 1 ? names[payers[0][0]] : payers.map(([id, amount]) => `${names[id] || 'Unknown member'}: ${amount.toFixed(2)}`).join('; ');
+      rows.push([e.date, e.type === 'settlement' ? `${names[e.paidBy]} → ${names[e.to]}` : e.title, e.category, e.amount, cur, paidBy, e.type, e.personal ? 'yes' : '', e.flagged ? 'yes' : '',
+        ...trip.members.map((m) => (s[m.id] ? s[m.id].toFixed(2) : ''))]);
     });
-    setPaying(null);
-    haptic(30);
-    toast('Payment recorded 🤝');
-    if (debts.length <= 1) setParty(Date.now());
+    rows.push([]);
+    rows.push(['Net balance', ...trip.members.map((m) => `${m.name}: ${(bal.net[m.id] || 0).toFixed(2)}`)]);
+    downloadCSV(`${trip.name.replace(/\W+/g, '_')}.csv`, rows);
+  };
+
+  const requestLeave = () => {
+    if (Math.abs(bal.net[me.id] || 0) > 0.01) return toast('Settle your balance before leaving', 'err');
+    setPendingTripAction('leave');
+  };
+
+  const confirmTripAction = async () => {
+    if (busyTripAction) return;
+    if ((pendingTripAction === 'delete' && role !== 'owner')
+      || (pendingTripAction === 'leave' && (!role || role === 'owner'))) {
+      setPendingTripAction(null);
+      return toast('Your trip permissions have changed', 'err');
+    }
+    if (pendingTripAction === 'leave' && Math.abs(bal.net[me.id] || 0) > 0.01) {
+      setPendingTripAction(null);
+      return toast('Settle your balance before leaving', 'err');
+    }
+    setBusyTripAction(true);
+    try {
+      if (pendingTripAction === 'delete') {
+        await deleteTrip(trip.id);
+        toast('Trip deleted');
+      } else if (pendingTripAction === 'leave') {
+        await changeTripAccess(trip.id, 'leave', user.uid);
+      } else {
+        throw new Error('Unknown trip action');
+      }
+      nav('/');
+    } catch (err) {
+      toast(err.message, 'err');
+    } finally { setBusyTripAction(false); }
   };
 
   const today = todayISO();
   const tripDays = daysBetween(trip.startDate, trip.endDate) + 1;
   const dayNo = today < trip.startDate ? 0 : Math.min(daysBetween(trip.startDate, today) + 1, tripDays);
   const myNet = me ? bal.net[me.id] || 0 : 0;
+  const owner = trip.ownerId ? trip.members.find((member) => member.uid === trip.ownerId) : null;
 
   return (
     <div className="page trip-page">
@@ -84,8 +162,9 @@ export default function Trip() {
         <div className="row between">
           <button className="icon-btn light" onClick={() => nav('/')} aria-label="Back"><ArrowLeft size={20} /></button>
           <div className="row gap">
-            <button className="icon-btn light" onClick={() => open('editTrip')} aria-label="Edit trip"><Pencil size={18} /></button>
-            <button className="icon-btn light" onClick={() => setTab('crew')} aria-label="Invite"><Share2 size={18} /></button>
+            {canManage && <button className="icon-btn light" onClick={() => open('editTrip')} aria-label="Edit trip"><Pencil size={18} /></button>}
+            {!readOnly && <button className="icon-btn light" onClick={() => setTab('crew')} aria-label="Invite"><Share2 size={18} /></button>}
+            <button type="button" ref={settingsTrigger} className="icon-btn light" onClick={() => open('tripSettings')} aria-label="Trip settings" aria-haspopup="dialog"><MoreHorizontal size={20} /></button>
           </div>
         </div>
         <div className="trip-hero-title">
@@ -93,27 +172,32 @@ export default function Trip() {
           <div>
             <h1>{trip.name}</h1>
             <p>{prettyDate(trip.startDate)} – {prettyDate(trip.endDate)} · {dayNo ? `Day ${dayNo}/${tripDays}` : `${daysBetween(today, trip.startDate)} days to go`}</p>
+            <p>Trip owner: {owner ? `${owner.name}${owner.uid === user.uid ? ' (you)' : ''}` : 'Unavailable'}</p>
           </div>
         </div>
         <div className="hero-stats">
-          <div><small>Group spend</small><b className="count-up">{money(total, cur, true)}</b></div>
+          <div><small>Group spend</small><b className="count-up">{money(total, cur)}</b></div>
           <div className={myNet >= 0 ? 'pos' : 'neg'}>
             <small>{Math.abs(myNet) < 0.01 ? 'You are' : myNet > 0 ? 'You get back' : 'You owe'}</small>
-            <b>{Math.abs(myNet) < 0.01 ? 'Settled ✨' : money(Math.abs(myNet), cur, true)}</b>
+            <b>{Math.abs(myNet) < 0.01 ? 'Settled ✨' : money(Math.abs(myNet), cur)}</b>
           </div>
         </div>
         {trip.budget > 0 && (
           <div className="budget">
             <div className="budget-bar"><i style={{ width: `${Math.min((total / trip.budget) * 100, 100)}%` }} className={total > trip.budget ? 'over' : ''} /></div>
-            <small>{Math.round((total / trip.budget) * 100)}% of {money(trip.budget, cur, true)} budget</small>
+            <small>{Math.round((total / trip.budget) * 100)}% of {money(trip.budget, cur)} budget</small>
           </div>
         )}
       </div>
 
+      {readOnly ? <p className="error">This trip has more than 10 participants and is read-only until it is reviewed.</p>
+        : !role && <p className="error">This trip needs an ownership review before changes can be made.</p>}
+      {expenseError && <p className="error">Expenses could not be loaded: {expenseError} Balances may be incomplete.</p>}
       <div className="action-bar">
+        {role && <>
         <button onClick={() => open('expense')}><Plus size={20} /><span>Add</span></button>
         <button onClick={() => open('import')}><FileUp size={20} /><span>Import</span></button>
-        <button onClick={() => open('expense', { preset: { type: 'settlement', paidBy: me?.id } })}><HandCoins size={20} /><span>Settle</span></button>
+        </>}
       </div>
 
       <nav className="tabs">
@@ -125,16 +209,15 @@ export default function Trip() {
       </nav>
 
       <div className="tab-body" key={tab}>
-        {tab === 'feed' && <Feed {...{ trip, expenses, byId, me, onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import') }} />}
-        {tab === 'balances' && <Balances {...{ trip, bal, debts, byId, me, onPay: setPaying, onSettle: (d) => open('expense', { preset: { type: 'settlement', paidBy: d.from, to: d.to, amount: d.amount } }) }} />}
-        {tab === 'insights' && <Insights {...{ trip, spends, bal, byId, total }} />}
-        {tab === 'crew' && <Crew {...{ trip, me, user, expenses, bal, toast, nav, onEditTrip: () => open('editTrip') }} />}
+        {tab === 'feed' && <Feed {...{ trip, expenses, byId, me, role, uid: user.uid, onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import') }} />}
+        {tab === 'balances' && <Balances {...{ trip, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }} />}
+        {tab === 'insights' && <Insights {...{ trip, spends, bal, byId, total, me }} />}
+        {tab === 'crew' && <Crew {...{ trip, me, user, demo, role, expenses, toast, readOnly }} />}
       </div>
 
-      {tab === 'feed' && fab && <div className="fab-backdrop" onClick={() => setFab(false)} />}
-      {tab === 'feed' && <div className={`fab-wrap ${fab ? 'open' : ''}`}>
+      {tab === 'feed' && role && fab && <div className="fab-backdrop" onClick={() => setFab(false)} />}
+      {tab === 'feed' && role && <div className={`fab-wrap ${fab ? 'open' : ''}`}>
         <button className="fab-item" onClick={() => open('import')}><FileUp size={18} /> Import statement</button>
-        <button className="fab-item" onClick={() => open('expense', { preset: { type: 'settlement', paidBy: me?.id } })}><HandCoins size={18} /> Record payment</button>
         <button className="fab-item" onClick={() => open('expense')}><Plus size={18} /> Add expense</button>
         <button className="fab" onClick={() => { haptic(); setFab(!fab); }} aria-label="Add"><Plus size={28} /></button>
       </div>}
@@ -145,7 +228,20 @@ export default function Trip() {
         <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => { await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅'); }} />
       </Sheet>
-      <PaySheet debt={paying} trip={trip} byId={byId} onClose={() => setPaying(null)} onPaid={recordPaid} />
+      <Sheet open={sheet === 'tripSettings'} onClose={closeSettings}
+        title={pendingTripAction === 'delete' ? 'Delete trip' : pendingTripAction === 'leave' ? 'Leave trip' : 'Trip settings'}>
+        {pendingTripAction ? <ActionConfirmation
+          message={pendingTripAction === 'delete' ? <>Delete <b>{trip.name}</b> for everyone?</> : <>Leave <b>{trip.name}</b>?</>}
+          detail={pendingTripAction === 'delete' ? 'It will disappear from the app. Financial records will be retained, but you cannot restore it here.' : undefined}
+          confirmLabel={pendingTripAction === 'delete' ? 'Delete trip' : 'Leave trip'} busy={busyTripAction}
+          onConfirm={confirmTripAction} onCancel={() => setPendingTripAction(null)} /> :
+          <div className="stack">
+            <button type="button" className="btn ghost block" autoFocus disabled={busyTripAction} onClick={exportCSV}><Download size={18} /> Export to CSV / Excel</button>
+            {role === 'owner'
+              ? <button type="button" className="btn danger block" disabled={busyTripAction} onClick={() => setPendingTripAction('delete')}><Trash2 size={18} /> Delete trip</button>
+              : role && <button type="button" className="btn danger block" disabled={busyTripAction} onClick={requestLeave}><LogOut size={18} /> Leave trip</button>}
+          </div>}
+      </Sheet>
       <AppFooter />
       <Confetti fire={party} />
     </div>
@@ -153,25 +249,26 @@ export default function Trip() {
 }
 
 /* ---------------------------------- Timeline ---------------------------------- */
-function Feed({ trip, expenses, byId, me, onOpen, onAdd, onImport }) {
+function Feed({ trip, expenses, byId, me, role, uid, onOpen, onAdd, onImport }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('all');
   const flaggedCount = expenses.filter((e) => e.flagged).length;
 
   const list = expenses.filter((e) => {
     if (filter === 'flagged' && !e.flagged) return false;
-    if (filter === 'mine' && e.paidBy !== me?.id && !(me && shareOf(e)[me.id])) return false;
+    if (filter === 'mine' && !(me && (e.type === 'settlement'
+      ? e.paidBy === me.id || e.to === me.id : paymentsOf(e)[me.id] || shareOf(e)[me.id]))) return false;
     if (filter === 'settle' && e.type !== 'settlement') return false;
     if (CATEGORIES[filter] && e.category !== filter) return false;
-    return !q || `${e.title} ${e.note} ${byId[e.paidBy]?.name}`.toLowerCase().includes(q.toLowerCase());
+    return !q || `${e.title} ${e.note} ${payerNames(e, byId)}`.toLowerCase().includes(q.toLowerCase());
   });
   const groups = list.reduce((acc, e) => { (acc[e.date] ||= []).push(e); return acc; }, {});
   const created = (e) => e.createdAt?.seconds ?? (typeof e.createdAt === 'number' ? e.createdAt / 1000 : 0);
   Object.values(groups).forEach((items) => items.sort((a, b) => (b.time || '').localeCompare(a.time || '') || created(b) - created(a)));
 
   if (!expenses.length) return (
-    <Empty emoji="🧾" title="No expenses yet" text="Add one manually or drop a bank statement and let the magic happen."
-      action={<div className="row gap"><button className="btn primary" onClick={onAdd}><Plus size={18} /> Add</button><button className="btn ghost" onClick={onImport}><FileUp size={18} /> Import</button></div>} />
+    <Empty emoji="🧾" title="No expenses yet" text={role ? 'Add one manually or drop a bank statement and let the magic happen.' : 'No expenses have been recorded.'}
+      action={role && <div className="row gap"><button className="btn primary" onClick={onAdd}><Plus size={18} /> Add</button><button className="btn ghost" onClick={onImport}><FileUp size={18} /> Import</button></div>} />
   );
 
   return (
@@ -199,9 +296,9 @@ function Feed({ trip, expenses, byId, me, onOpen, onAdd, onImport }) {
                   <b>{n >= 1 && date <= trip.endDate ? `Day ${n}` : date < trip.startDate ? 'Pre-trip' : 'Post-trip'}</b>
                   <small className="muted"> · {dayLabel(date)}</small>
                 </div>
-                <small className="muted">{money(dayTotal, trip.currency, true)}</small>
+                <small className="muted">{money(dayTotal, trip.currency)}</small>
               </div>
-              {items.map((e, i) => <ExpenseRow key={e.id} e={e} trip={trip} byId={byId} me={me} onClick={() => onOpen(e)} delay={i} />)}
+              {items.map((e, i) => <ExpenseRow key={e.id} e={e} trip={trip} byId={byId} me={me} onClick={e.type !== 'settlement' && canEditExpense(role, e, uid) ? () => onOpen(e) : undefined} delay={i} />)}
             </section>
           );
         })}
@@ -215,7 +312,7 @@ function ExpenseRow({ e, trip, byId, me, onClick, delay }) {
   const cur = trip.currency;
   if (e.type === 'settlement') {
     return (
-      <button className="exp-row settle" onClick={onClick} style={{ animationDelay: `${delay * 30}ms` }}>
+      <button className="exp-row settle" onClick={onClick} disabled={!onClick} style={{ animationDelay: `${delay * 30}ms` }}>
         <span className="cat-emoji" style={{ background: '#00e0a433' }}>🤝</span>
         <div className="grow"><b>{byId[e.paidBy]?.name} paid {byId[e.to]?.name}</b><small className="muted">Settlement{e.time && ` · ${prettyTime(e.time)}`}</small></div>
         <b className="pos">{money(e.amount, cur)}</b>
@@ -224,42 +321,69 @@ function ExpenseRow({ e, trip, byId, me, onClick, delay }) {
   }
   const cat = CATEGORIES[e.category] || CATEGORIES.other;
   const myShare = me ? shareOf(e)[me.id] || 0 : 0;
-  const iPaid = me && e.paidBy === me.id;
-  const lent = iPaid ? e.amount - myShare : 0;
+  const contributions = paymentsOf(e);
+  const payers = Object.entries(contributions);
+  const summary = payers.length > 1
+    ? payers.map(([id, amount]) => `${id === me?.id ? 'You' : (byId[id]?.name || 'Unknown member')} ${money(amount, cur)}`).join(', ')
+    : payerNames(e, byId, me);
+  const myPaid = me ? contributions[me.id] || 0 : 0;
+  const net = myPaid - myShare;
   return (
-    <button className={`exp-row ${e.flagged ? 'flagged' : ''} ${e.personal ? 'personal' : ''}`} onClick={onClick} style={{ animationDelay: `${delay * 30}ms` }}>
+    <button className={`exp-row ${e.flagged ? 'flagged' : ''} ${e.personal ? 'personal' : ''}`} onClick={onClick} disabled={!onClick} style={{ animationDelay: `${delay * 30}ms` }}>
       <span className="cat-emoji" style={{ background: cat.color + '33' }}>{cat.emoji}</span>
       <div className="grow">
         <b className="ellipsis">{e.title}</b>
         <small className="muted">
-          {e.time && `${prettyTime(e.time)} · `}{iPaid ? 'You' : byId[e.paidBy]?.name} paid{e.source === 'statement' && ' · 📄'}{e.personal && ' · personal'}
+          {e.time && `${prettyTime(e.time)} · `}{summary} paid{e.source === 'statement' && ' · 📄'}{e.personal && ' · personal'}
           {e.flagged && <span className="flag-pill"><Flag size={10} /> {e.flagReasons?.[0] || 'Check'}</span>}
         </small>
       </div>
       <div className="amt">
         <b>{money(e.amount, cur)}</b>
-        {!e.personal && me && (iPaid
-          ? lent > 0.009 && <small className="pos">you lent {money(lent, cur, true)}</small>
-          : myShare > 0 && <small className="neg">you owe {money(myShare, cur, true)}</small>)}
+        {!e.personal && me && (net > 0.009
+          ? <small className="pos">you lent {money(net, cur)}</small>
+          : net < -0.009 && <small className="neg">you owe {money(-net, cur)}</small>)}
       </div>
     </button>
   );
 }
 
 /* ---------------------------------- Balances ---------------------------------- */
-function Balances({ trip, bal, debts, byId, me, onSettle, onPay }) {
+function Balances({ trip, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }) {
   const cur = trip.currency;
   const max = Math.max(...Object.values(bal.net).map(Math.abs), 1);
+  const [draft, setDraft] = useState(null);
+  const [amount, setAmount] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await recordPayment(trip, user, { ...draft, amount });
+      setDraft(null);
+      toast('Payment sent for confirmation');
+    } catch (error) { toast(error.message, 'err'); }
+    finally { setBusy(false); }
+  };
 
   return (
     <>
       <h3 className="section-title">Who owes whom</h3>
+      <p className="muted small">Recorded payments affect balances only after the recipient confirms receiving them.</p>
+      {!paymentsLoaded && <p className="muted small">Loading payments; balances may be incomplete.</p>}
+      {paymentError && <p className="error">Payments could not be loaded: {paymentError}. Balances may be incomplete.</p>}
+      {draft && <form className="card glass stack" onSubmit={submit}>
+        <b>Record payment to {byId[draft.to]?.name}</b>
+        <CurrencyInput className="input" aria-label="Payment amount" currency={cur} value={amount} onChange={setAmount} />
+        <div className="row gap">
+          <button className="btn primary" disabled={busy}>Request confirmation</button>
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => setDraft(null)}>Cancel</button>
+        </div>
+      </form>}
       {!debts.length && <Empty emoji="🎉" title="All settled up!" text="Nobody owes anything. Legendary." />}
       <div className="stack">
         {debts.map((d, i) => {
           const mine = me && (d.from === me.id || d.to === me.id);
-          const iOwe = me && d.from === me.id && cur === 'INR';
-          const hasUpi = Boolean(byId[d.to]?.upi);
           return (
             <div key={i} className={`debt card glass ${mine ? 'mine' : ''}`}>
               <div className="debt-people">
@@ -270,15 +394,27 @@ function Balances({ trip, bal, debts, byId, me, onSettle, onPay }) {
               <div className="row between small">
                 <span>{d.from === me?.id ? 'You' : byId[d.from]?.name} → {d.to === me?.id ? 'You' : byId[d.to]?.name}</span>
               </div>
-              <div className="debt-actions">
-                {iOwe && hasUpi && <button type="button" className="btn upi block" onClick={() => onPay(d)}>Pay now</button>}
-                <button type="button" className={`btn block ${iOwe && hasUpi ? 'ghost' : 'primary'}`} onClick={() => onSettle(d)}>Mark paid</button>
-              </div>
-              {iOwe && !hasUpi && <small className="muted">Ask {byId[d.to]?.name} to add their UPI ID in Crew to enable Pay now</small>}
+              {!readOnly && paymentsLoaded && !paymentError && !expenseError && d.from === me?.id && byId[d.to]?.uid && trip.memberUids.includes(byId[d.to].uid)
+                && <button className="btn ghost" onClick={() => { setDraft(d); setAmount(d.amount.toFixed(2)); }}>Record payment</button>}
             </div>
           );
         })}
       </div>
+
+      {payments.length > 0 && <>
+        <h3 className="section-title">Payment requests</h3>
+        <div className="card glass stack">{payments.map((payment) => <div key={payment.id} className="stack">
+          <span>{byId[payment.paidBy]?.name || 'Unknown'} → {byId[payment.to]?.name || 'Unknown'} · {money(payment.amount, cur)} · {payment.status}</span>
+          {payment.status === 'pending' && payment.recipientUid === user.uid && !readOnly && <div className="row gap">
+            {[true, false].map((confirmed) => <button key={String(confirmed)} className={`btn ${confirmed ? 'primary' : 'ghost'}`} disabled={busy} onClick={async () => {
+              setBusy(true);
+              try { await reviewPayment(trip.id, payment.id, user.uid, confirmed); toast(confirmed ? 'Payment confirmed' : 'Payment rejected'); }
+              catch (error) { toast(error.message, 'err'); }
+              finally { setBusy(false); }
+            }}>{confirmed ? 'Confirm received' : 'Reject'}</button>)}
+          </div>}
+        </div>)}</div>
+      </>}
 
       <h3 className="section-title">Net balances</h3>
       <div className="card glass stack">
@@ -291,7 +427,7 @@ function Balances({ trip, bal, debts, byId, me, onSettle, onPay }) {
               <div className="net-bar">
                 <i className={v >= 0 ? 'pos' : 'neg'} style={{ width: `${(Math.abs(v) / max) * 50}%`, [v >= 0 ? 'left' : 'right']: '50%' }} />
               </div>
-              <b className={v > 0.009 ? 'pos' : v < -0.009 ? 'neg' : 'muted'}>{v > 0.009 ? '+' : ''}{money(v, cur, true)}</b>
+              <b className={v > 0.009 ? 'pos' : v < -0.009 ? 'neg' : 'muted'}>{v > 0.009 ? '+' : ''}{money(v, cur)}</b>
             </div>
           );
         })}
@@ -301,35 +437,60 @@ function Balances({ trip, bal, debts, byId, me, onSettle, onPay }) {
 }
 
 /* ---------------------------------- Insights ---------------------------------- */
-function Insights({ trip, spends, bal, byId, total }) {
+function SpendingTotals({ trip, bal, me }) {
+  const maxPaid = Math.max(...trip.members.map((m) => Math.max(bal.paid[m.id] || 0, bal.consumed[m.id] || 0)), 1);
+  return (
+    <div className="card glass">
+      <h3>Spending by person</h3>
+      <p className="muted small">Paid is what each person paid upfront. Share is their own portion, including personal expenses. Settlements are not included.</p>
+      <div className="stack">
+        {trip.members.map((m) => (
+          <div key={m.id} className="pvc">
+            <div className="row small"><Avatar member={m} size={22} /> <b>{m.name}{m.id === me?.id ? ' (you)' : ''}</b></div>
+            <div className="pvc-values">
+              <div>
+                <small className="muted">Paid upfront</small>
+                <b>{money(bal.paid[m.id] || 0, trip.currency)}</b>
+                <div className="pvc-bar" aria-hidden="true"><i className="paid" style={{ width: `${((bal.paid[m.id] || 0) / maxPaid) * 100}%` }} /></div>
+              </div>
+              <div>
+                <small className="muted">Their share</small>
+                <b>{money(bal.consumed[m.id] || 0, trip.currency)}</b>
+                <div className="pvc-bar" aria-hidden="true"><i className="used" style={{ width: `${((bal.consumed[m.id] || 0) / maxPaid) * 100}%` }} /></div>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Insights({ trip, spends, bal, byId, total, me }) {
   const cur = trip.currency;
   const shared = spends.filter((e) => !e.personal);
-  if (!shared.length) return <Empty emoji="📊" title="No data yet" text="Insights appear once you add expenses." />;
+  if (!spends.length) return <Empty emoji="📊" title="No data yet" text="Insights appear once you add expenses." />;
+  if (!shared.length) return <div className="stack"><SpendingTotals {...{ trip, bal, me }} /><Empty emoji="📊" title="No shared expenses yet" text="More insights appear when you add shared expenses." /></div>;
 
   const byCat = Object.entries(shared.reduce((a, e) => { a[e.category] = (a[e.category] || 0) + e.amount; return a; }, {}))
     .map(([k, v]) => ({ key: k, value: v, color: (CATEGORIES[k] || CATEGORIES.other).color })).sort((a, b) => b.value - a.value);
-  const byDay = shared.reduce((a, e) => { a[e.date] = (a[e.date] || 0) + e.amount; return a; }, {});
-  const days = Object.keys(byDay).sort();
-  const maxDay = Math.max(...Object.values(byDay));
   const top = [...shared].sort((a, b) => b.amount - a.amount).slice(0, 5);
   const heads = trip.members.length;
-  const tripDays = daysBetween(trip.startDate, trip.endDate) + 1;
-  const maxPaid = Math.max(...trip.members.map((m) => Math.max(bal.paid[m.id] || 0, bal.consumed[m.id] || 0)), 1);
   const personal = spends.filter((e) => e.personal).reduce((a, e) => a + e.amount, 0);
 
   return (
     <div className="stack">
+      <SpendingTotals {...{ trip, bal, me }} />
       <div className="stat-grid">
-        <div className="stat"><small>Per person</small><b>{money(total / heads, cur, true)}</b></div>
-        <div className="stat"><small>Per day</small><b>{money(total / tripDays, cur, true)}</b></div>
+        <div className="stat"><small>Per person</small><b>{money(total / heads, cur)}</b></div>
         <div className="stat"><small>Expenses</small><b>{shared.length}</b></div>
-        <div className="stat"><small>Personal tracked</small><b>{money(personal, cur, true)}</b></div>
+        <div className="stat"><small>Personal tracked</small><b>{money(personal, cur)}</b></div>
       </div>
 
       <div className="card glass">
         <h3>Where the money went</h3>
         <div className="donut-wrap">
-          <Donut data={byCat} center={<><small>Total</small><b>{money(total, cur, true)}</b></>} />
+          <Donut data={byCat} center={<><small>Total</small><b>{money(total, cur)}</b></>} />
           <div className="legend">
             {byCat.map((c) => (
               <div key={c.key}><i style={{ background: c.color }} />{CATEGORIES[c.key]?.emoji} {CATEGORIES[c.key]?.label}<b>{Math.round((c.value / total) * 100)}%</b></div>
@@ -339,36 +500,9 @@ function Insights({ trip, spends, bal, byId, total }) {
       </div>
 
       <div className="card glass">
-        <h3>Daily burn 🔥</h3>
-        <div className="bars">
-          {days.map((d) => (
-            <div key={d} className="bar-col" title={`${d}: ${money(byDay[d], cur)}`}>
-              <small>{money(byDay[d], cur, true).replace(/\.\d+/, '')}</small>
-              <i style={{ height: `${(byDay[d] / maxDay) * 100}%` }} />
-              <span>{prettyDate(d, { day: 'numeric' })}</span>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="card glass">
-        <h3>Paid vs. consumed</h3>
-        <div className="stack">
-          {trip.members.map((m) => (
-            <div key={m.id} className="pvc">
-              <div className="row between small"><span><Avatar member={m} size={22} /> {m.name}</span><span className="muted">{money(bal.paid[m.id] || 0, cur, true)} / {money(bal.consumed[m.id] || 0, cur, true)}</span></div>
-              <div className="pvc-bar"><i className="paid" style={{ width: `${((bal.paid[m.id] || 0) / maxPaid) * 100}%` }} /></div>
-              <div className="pvc-bar"><i className="used" style={{ width: `${((bal.consumed[m.id] || 0) / maxPaid) * 100}%` }} /></div>
-            </div>
-          ))}
-          <div className="row gap small muted"><span><i className="key paid" /> Paid</span><span><i className="key used" /> Consumed</span></div>
-        </div>
-      </div>
-
-      <div className="card glass">
         <h3>Biggest splurges 💸</h3>
         {top.map((e, i) => (
-          <div key={e.id} className="top-row"><span className="rank">#{i + 1}</span><span className="grow ellipsis">{CATEGORIES[e.category]?.emoji} {e.title}</span><small className="muted">{byId[e.paidBy]?.name}</small><b>{money(e.amount, cur, true)}</b></div>
+          <div key={e.id} className="top-row"><span className="rank">#{i + 1}</span><span className="grow ellipsis">{CATEGORIES[e.category]?.emoji} {e.title}</span><small className="muted">{payerNames(e, byId)}</small><b>{money(e.amount, cur)}</b></div>
         ))}
       </div>
     </div>
@@ -376,143 +510,189 @@ function Insights({ trip, spends, bal, byId, total }) {
 }
 
 /* ---------------------------------- Crew ---------------------------------- */
-function Crew({ trip, me, user, expenses, bal, toast, nav, onEditTrip }) {
+function Crew({ trip, me, user, demo, role, expenses, toast, readOnly }) {
   const [newName, setNewName] = useState('');
-  const [editMember, setEditMember] = useState(null);
-  const link = `${location.origin}/join/${trip.joinCode}`;
-  const cur = trip.currency;
+  const [busyMember, setBusyMember] = useState(false);
+  const [selectedMemberId, setSelectedMemberId] = useState(null);
+  const [pendingMemberAction, setPendingMemberAction] = useState(null);
+  const [editProfile, setEditProfile] = useState(false);
+  const [requests, setRequests] = useState([]);
+  const [requestError, setRequestError] = useState('');
+  const [requestGuest, setRequestGuest] = useState({});
+  const [busyRequest, setBusyRequest] = useState('');
+  const memberActionTrigger = useRef(null);
+  const profileTrigger = useRef(null);
+  const selectedMember = trip.members.find((m) => m.id === selectedMemberId);
+  const selectedRole = selectedMember?.uid && tripRole(trip, selectedMember.uid);
+  const canActOnSelected = selectedMember?.uid !== user.uid
+    && (role === 'owner' ? Boolean(selectedRole) : role === 'admin' && selectedRole === 'member');
+  const canRemovePlaceholder = canManageTrip(role) && selectedMember && !selectedMember.uid;
+  const showMemberConfirmation = pendingMemberAction === 'placeholder' ? canRemovePlaceholder
+    : pendingMemberAction === 'remove' ? canActOnSelected
+      : pendingMemberAction === 'promote' ? role === 'owner' && selectedRole === 'member' && canActOnSelected
+        : pendingMemberAction === 'demote' ? role === 'owner' && selectedRole === 'admin' && canActOnSelected
+          : pendingMemberAction === 'transfer' && role === 'owner' && canActOnSelected;
+  useEffect(() => {
+    if (pendingMemberAction && !showMemberConfirmation) setPendingMemberAction(null);
+  }, [pendingMemberAction, showMemberConfirmation]);
+  useEffect(() => {
+    if (demo || !canManageTrip(role) || readOnly) return undefined;
+    return watchJoinRequests(trip.id, setRequests, (error) => setRequestError(error.message));
+  }, [demo, role, readOnly, trip.id]);
+  const closeMemberActions = () => {
+    setSelectedMemberId(null);
+    setPendingMemberAction(null);
+    memberActionTrigger.current?.focus();
+  };
 
   const share = async () => {
-    const text = `Join "${trip.name}" on TripSplit ✈️\nCode: ${trip.joinCode}\n${link}`;
-    if (navigator.share) { try { await navigator.share({ title: trip.name, text, url: link }); } catch { /* dismissed */ } }
-    else { await navigator.clipboard.writeText(text); toast('Invite copied 📋'); }
+    try {
+      if (await shareTripInvite(await ensureInvite(trip)) === 'copied') toast('Invite copied 📋');
+    } catch (err) {
+      if (err.name !== 'AbortError') toast(err.message, 'err');
+    }
   };
 
   const setMembers = (members) => updateTrip(trip.id, { members });
+  const canManage = canManageTrip(role);
 
   const addMember = async (e) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    await setMembers([...trip.members, { id: uid8(), name: newName.trim(), uid: null, photo: null, upi: '' }]);
-    setNewName(''); toast('Added 👋');
+    try {
+      checkMemberLimit(trip.members.length + 1);
+      await setMembers([...trip.members, { id: uid8(), name: newName.trim(), uid: null, photo: null, upi: '' }]);
+      setNewName(''); toast('Added 👋');
+    } catch (error) { toast(error.message, 'err'); }
   };
 
-  const removeMember = async (m) => {
-    const used = expenses.some((e) => e.paidBy === m.id || e.to === m.id || (e.splits && e.splits[m.id]));
+  const requestRemovePlaceholder = (m, trigger) => {
+    const used = expenses.some((e) => paymentsOf(e)[m.id] || e.to === m.id || (e.splits && e.splits[m.id]));
     if (used) return toast(`${m.name} has expenses — can't remove`, 'err');
-    if (!confirm(`Remove ${m.name}?`)) return;
-    await updateTrip(trip.id, { members: trip.members.filter((x) => x.id !== m.id), memberUids: trip.memberUids.filter((u) => u !== m.uid) });
+    memberActionTrigger.current = trigger;
+    setSelectedMemberId(m.id);
+    setPendingMemberAction('placeholder');
   };
 
-  const saveMember = async (id, patch) => {
-    const upi = (patch.upi || '').trim();
-    if (upi && !/^[\w.-]{2,}@[a-zA-Z]{2,}$/.test(upi)) return toast('UPI ID looks invalid', 'err');
-    await setMembers(trip.members.map((m) => (m.id === id ? { ...m, ...patch, name: patch.name.trim() || m.name, upi } : m)));
-    setEditMember(null);
-    toast('Saved ✅');
-  };
-
-  const exportCSV = () => {
-    const byId = Object.fromEntries(trip.members.map((m) => [m.id, m.name]));
-    const rows = [['Date', 'Title', 'Category', 'Amount', 'Currency', 'Paid by', 'Type', 'Personal', 'Flagged', ...trip.members.map((m) => `Share: ${m.name}`)]];
-    [...expenses].reverse().forEach((e) => {
-      const s = e.type === 'settlement' ? {} : shareOf(e);
-      rows.push([e.date, e.type === 'settlement' ? `${byId[e.paidBy]} → ${byId[e.to]}` : e.title, e.category, e.amount, cur, byId[e.paidBy], e.type, e.personal ? 'yes' : '', e.flagged ? 'yes' : '',
-        ...trip.members.map((m) => (s[m.id] ? s[m.id].toFixed(2) : ''))]);
-    });
-    rows.push([]);
-    rows.push(['Net balance', ...trip.members.map((m) => `${m.name}: ${(bal.net[m.id] || 0).toFixed(2)}`)]);
-    downloadCSV(`${trip.name.replace(/\W+/g, '_')}.csv`, rows);
-  };
-
-  const leave = async () => {
-    if (Math.abs(bal.net[me.id] || 0) > 0.01) return toast('Settle your balance before leaving', 'err');
-    if (!confirm('Leave this trip?')) return;
-    await updateTrip(trip.id, { memberUids: trip.memberUids.filter((u) => u !== user.uid), members: trip.members.map((m) => (m.id === me.id ? { ...m, uid: null } : m)) });
-    nav('/');
+  const confirmMemberAction = async () => {
+    if (busyMember) return;
+    if (!selectedMember || !showMemberConfirmation) return;
+    if (pendingMemberAction === 'placeholder' && expenses.some((e) => paymentsOf(e)[selectedMember.id] || e.to === selectedMember.id || (e.splits && e.splits[selectedMember.id]))) {
+      closeMemberActions();
+      return toast(`${selectedMember.name} has expenses — can't remove`, 'err');
+    }
+    setBusyMember(true);
+    try {
+      if (pendingMemberAction === 'placeholder') {
+        await updateTrip(trip.id, { members: trip.members.filter((m) => m.id !== selectedMember.id), memberUids: trip.memberUids.filter((uid) => uid !== selectedMember.uid), guestRemovalIndex: trip.members.indexOf(selectedMember) });
+      } else {
+        await changeTripAccess(trip.id, pendingMemberAction, selectedMember.uid);
+      }
+      closeMemberActions();
+      toast('Membership updated');
+    } catch (err) { toast(err.message, 'err'); }
+    finally { setBusyMember(false); }
   };
 
   return (
     <div className="stack">
-      <div className="card glass invite">
+      {!readOnly && <div className="card glass invite">
         <small className="muted">Invite code</small>
-        <div className="code">{trip.joinCode}</div>
+        <div className="code">{demo ? trip.joinCode : (trip.shortCode || 'Not generated')}</div>
+        {!demo && <small className="muted">Code requests need owner or admin approval. Private links allow direct access; share links only with trusted people.</small>}
+        {!demo && !trip.shortCode && canManage && <button className="btn ghost" onClick={async () => {
+          try { await ensureInvite(trip); } catch (error) { toast(error.message, 'err'); }
+        }}>Generate code</button>}
+        {!demo && !trip.shortCode && !canManage && <small className="muted">Ask an owner or admin to generate a code.</small>}
         <div className="row gap">
           <button className="btn primary block" onClick={share}><Share2 size={18} /> Share invite</button>
-          <button className="btn ghost" onClick={() => navigator.clipboard.writeText(link).then(() => toast('Link copied 📋'))}><Copy size={18} /></button>
+          <button className="btn ghost" onClick={async () => {
+            try {
+              const invitedTrip = await ensureInvite(trip);
+              await navigator.clipboard.writeText(`${location.origin}/join/${invitedTrip.joinCode}`);
+              toast('Link copied 📋');
+            } catch (error) { toast(error.message, 'err'); }
+          }}><Copy size={18} /></button>
         </div>
-      </div>
+      </div>}
+
+      {!demo && canManage && !readOnly && <div className="card glass stack">
+        <h3>Join requests</h3>
+        <small className="muted">Names can be impersonated. Verify the requester before approving.</small>
+        {requestError && <p className="error">{requestError}</p>}
+        {!requestError && requests.length === 0 && <small className="muted">No pending requests.</small>}
+        {requests.map((request) => <div key={request.uid} className="stack">
+          <b>{request.name}</b>
+          <small className="muted">Account ID: {request.uid}</small>
+          {request.claimName && <small className="muted">Requested guest: {request.claimName}</small>}
+          <label>Approve as
+            <select className="input" value={requestGuest[request.uid] || ''} onChange={(event) => setRequestGuest({ ...requestGuest, [request.uid]: event.target.value })}>
+              <option value="">New traveller</option>
+              {trip.members.filter((member) => !member.uid).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+            </select>
+          </label>
+          <div className="row gap">
+            {[true, false].map((approve) => <button key={String(approve)} className={`btn ${approve ? 'primary' : 'ghost'}`} disabled={Boolean(busyRequest)} onClick={async () => {
+              setBusyRequest(request.uid);
+              try {
+                await reviewJoinRequest(trip.id, request.uid, approve, requestGuest[request.uid]);
+                toast(approve ? 'Request approved' : 'Request rejected');
+              } catch (error) { toast(error.message, 'err'); }
+              finally { setBusyRequest(''); }
+            }}>{approve ? 'Approve' : 'Reject'}</button>)}
+          </div>
+        </div>)}
+      </div>}
 
       <div className="card glass stack">
         <h3>Travellers ({trip.members.length})</h3>
-        <small className="muted">Tap anyone to edit name, photo or UPI</small>
+        <small className="muted">{demo ? 'Your demo profile is shared across active trips.' : 'Profile details are visible to trip members.'}</small>
         {trip.members.map((m) => (
           <div key={m.id} className="member-row">
-            <button className="member-tap" onClick={() => setEditMember(m)}>
+            <div className="member-tap">
               <Avatar member={m} size={42} />
               <div className="grow">
-                <b>{m.name}{m.id === me?.id && ' (you)'}</b>
-                <small className="muted">{m.upi ? `UPI: ${m.upi}` : m.uid ? 'Joined' : 'Not joined yet'}</small>
+                <b className="ellipsis">{m.name}{m.id === me?.id && ' (you)'}</b>
+                <small className="muted ellipsis">{m.uid ? (tripRole(trip, m.uid) || 'Inactive or awaiting review') : 'Not joined yet'}</small>
               </div>
-              <Pencil size={16} className="muted" />
-            </button>
-            {!m.uid && <button className="icon-btn" onClick={() => removeMember(m)} aria-label="Remove"><X size={16} /></button>}
+            </div>
+            {m.uid === user.uid && <button type="button" ref={profileTrigger} className="icon-btn"
+              onClick={() => setEditProfile(true)} aria-label="View your profile" aria-haspopup="dialog"><UserRound size={16} /></button>}
+            {canManage && !m.uid && <button type="button" className="icon-btn" disabled={busyMember} onClick={(event) => requestRemovePlaceholder(m, event.currentTarget)} aria-label={`Remove ${m.name}`}><X size={16} /></button>}
+            {m.uid && m.uid !== user.uid && (role === 'owner' ? tripRole(trip, m.uid) : role === 'admin' && tripRole(trip, m.uid) === 'member') &&
+              <button type="button" className="icon-btn" disabled={busyMember} onClick={(event) => { memberActionTrigger.current = event.currentTarget; setSelectedMemberId(m.id); }}
+                aria-label={`Actions for ${m.name}`} aria-haspopup="dialog"><MoreHorizontal size={20} /></button>}
           </div>
         ))}
-        <form className="row gap" onSubmit={addMember}>
+        {canManage && <form className="row gap" onSubmit={addMember}>
           <input className="input" placeholder="Add someone by name" value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={40} />
           <button className="btn ghost"><UserPlus size={18} /></button>
-        </form>
+        </form>}
       </div>
 
-      {me && (
-        <button className="card glass member-tap" onClick={() => setEditMember(me)}>
-          <Avatar member={me} size={48} />
-          <div className="grow"><b>Your profile</b><small className="muted">Change your photo, name & UPI ID</small></div>
-          <Camera size={20} />
-        </button>
-      )}
+      <ProfileSheet open={Boolean(me && editProfile)} onClose={() => { setEditProfile(false); profileTrigger.current?.focus(); }} />
 
-      <div className="card glass stack">
-        <h3>Trip</h3>
-        <div className="row between"><span className="small muted">Appearance</span><ThemePicker /></div>
-        <button className="btn ghost block" onClick={onEditTrip}><Pencil size={18} /> Edit trip details & cover</button>
-        <button className="btn ghost block" onClick={exportCSV}><Download size={18} /> Export to CSV / Excel</button>
-        {trip.createdBy === user.uid
-          ? <button className="btn danger block" onClick={async () => { if (confirm('Delete this trip for everyone? This cannot be undone.')) { await deleteTrip(trip); nav('/'); } }}><Trash2 size={18} /> Delete trip</button>
-          : <button className="btn danger block" onClick={leave}><LogOut size={18} /> Leave trip</button>}
-      </div>
-
-      <Sheet open={Boolean(editMember)} onClose={() => setEditMember(null)} title={editMember?.id === me?.id ? 'Your profile' : `Edit ${editMember?.name || ''}`}>
-        {editMember && <MemberForm key={editMember.id} member={editMember} onSave={(patch) => saveMember(editMember.id, patch)} toast={toast} />}
+      <Sheet open={Boolean(selectedMember && (canActOnSelected || showMemberConfirmation))} onClose={closeMemberActions}
+        title={showMemberConfirmation
+          ? ({ promote: 'Make admin', demote: 'Demote to member', remove: 'Remove member', placeholder: 'Remove member', transfer: 'Transfer ownership' })[pendingMemberAction]
+          : `Manage ${selectedMember?.name || 'member'}`}>
+        {selectedMember && showMemberConfirmation ? <ActionConfirmation
+          message={pendingMemberAction === 'transfer' ? <>Transfer ownership of <b>{trip.name}</b> to <b>{selectedMember.name}</b>?</>
+            : pendingMemberAction === 'promote' ? <>Make <b>{selectedMember.name}</b> an admin?</>
+              : pendingMemberAction === 'demote' ? <>Demote <b>{selectedMember.name}</b> to member?</>
+                : <>Remove <b>{selectedMember.name}</b>?</>}
+          detail={pendingMemberAction === 'transfer' ? 'They will become the owner and you will become an admin. Only the new owner can transfer ownership again.'
+            : pendingMemberAction === 'remove' ? 'Their financial history and balances will remain.' : undefined}
+          confirmLabel={({ promote: 'Make admin', demote: 'Demote to member', remove: 'Remove member', placeholder: 'Remove member', transfer: 'Confirm transfer' })[pendingMemberAction]}
+          busy={busyMember} destructive={pendingMemberAction !== 'promote'} onConfirm={confirmMemberAction}
+          onCancel={() => pendingMemberAction === 'placeholder' ? closeMemberActions() : setPendingMemberAction(null)} /> :
+          selectedMember && canActOnSelected && <div className="stack">
+          {role === 'owner' && selectedRole === 'member' && <button type="button" className="btn ghost block" autoFocus disabled={busyMember} onClick={() => setPendingMemberAction('promote')}>Make admin</button>}
+          {role === 'owner' && selectedRole === 'admin' && <button type="button" className="btn ghost block" autoFocus disabled={busyMember} onClick={() => setPendingMemberAction('demote')}>Demote to member</button>}
+          {role === 'owner' && <button type="button" className="btn ghost block" disabled={busyMember} onClick={() => setPendingMemberAction('transfer')}>Transfer ownership</button>}
+          <button type="button" className="btn danger block" autoFocus={role === 'admin'} disabled={busyMember} onClick={() => setPendingMemberAction('remove')}>Remove member</button>
+        </div>}
       </Sheet>
     </div>
-  );
-}
-
-function MemberForm({ member, onSave, toast }) {
-  const [m, setM] = useState({ name: member.name, upi: member.upi || '', photo: member.photo || null });
-  const [busy, setBusy] = useState(false);
-  const pick = async (e) => {
-    const f = e.target.files[0];
-    e.target.value = '';
-    if (!f) return;
-    try { setM({ ...m, photo: await compressImage(f, { width: 160, height: 160, square: true, quality: 0.8 }) }); }
-    catch (err) { toast(err.message, 'err'); }
-  };
-  return (
-    <form className="stack" onSubmit={async (e) => { e.preventDefault(); setBusy(true); try { await onSave(m); } finally { setBusy(false); } }}>
-      <div className="avatar-edit">
-        <Avatar member={{ ...member, ...m }} size={110} />
-        <label className="avatar-cam" aria-label="Change photo">
-          <Camera size={18} />
-          <input type="file" accept="image/*" className="visually-hidden" onChange={pick} />
-        </label>
-      </div>
-      {m.photo && <button type="button" className="link small center-text" onClick={() => setM({ ...m, photo: null })}>Remove photo</button>}
-      <label className="field"><span>Name</span><input className="input" value={m.name} onChange={(e) => setM({ ...m, name: e.target.value })} maxLength={40} required /></label>
-      <label className="field"><span>UPI ID (friends can pay in 1 tap)</span><input className="input" placeholder="name@okicici" value={m.upi} onChange={(e) => setM({ ...m, upi: e.target.value })} autoCapitalize="none" autoCorrect="off" /></label>
-      <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-    </form>
   );
 }

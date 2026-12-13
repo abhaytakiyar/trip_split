@@ -141,7 +141,7 @@ export default function CoverCropper({ src, trip, onDone, onCancel }) {
             </div>
           </div>
           <div className="hero-stats">
-            <div><small>Group spend</small><b>{money(0, trip.currency, true)}</b></div>
+            <div><small>Group spend</small><b>{money(0, trip.currency)}</b></div>
             <div><small>You are</small><b>Settled ✨</b></div>
           </div>
         </div>

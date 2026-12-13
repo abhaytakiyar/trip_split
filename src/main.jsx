@@ -1,23 +1,16 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import { registerSW } from 'virtual:pwa-register';
 import App from './App';
+import { registerUpdates } from './lib/appUpdates';
 import { applyTheme } from './lib/theme';
+import { suppressContextMenus } from './lib/contextMenu';
 import './styles.css';
 
 applyTheme();
+suppressContextMenus();
 
-// autoUpdate reloads the page as soon as a newer deploy is installed.
-registerSW({
-  immediate: true,
-  onRegisteredSW(_url, reg) {
-    if (!reg) return;
-    const check = () => reg.update().catch(() => {});
-    setInterval(check, 30 * 60 * 1000);
-    document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && check());
-  }
-});
+registerUpdates();
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

@@ -1,0 +1,49 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { shareTripInvite } from './shareTrip.js';
+
+function setup(t, navigator) {
+  const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const previousLocation = Object.getOwnPropertyDescriptor(globalThis, 'location');
+  Object.defineProperty(globalThis, 'navigator', { value: navigator, configurable: true });
+  Object.defineProperty(globalThis, 'location', { value: { origin: 'https://example.test' }, configurable: true });
+  t.after(() => {
+    if (previousNavigator) Object.defineProperty(globalThis, 'navigator', previousNavigator);
+    else delete globalThis.navigator;
+    if (previousLocation) Object.defineProperty(globalThis, 'location', previousLocation);
+    else delete globalThis.location;
+  });
+}
+
+const trip = { name: 'Test trip', joinCode: 'ABC123' };
+
+test('shares the trip invitation with the native share API', async (t) => {
+  let shared;
+  setup(t, { share: async (data) => { shared = data; } });
+  assert.equal(await shareTripInvite(trip), 'shared');
+  assert.equal(shared.url, 'https://example.test/join/ABC123');
+  assert.match(shared.text, /Code: ABC123/);
+});
+
+test('copies the invitation when native sharing is unavailable', async (t) => {
+  let copied;
+  setup(t, { clipboard: { writeText: async (text) => { copied = text; } } });
+  assert.equal(await shareTripInvite(trip), 'copied');
+  assert.match(copied, /https:\/\/example\.test\/join\/ABC123/);
+});
+
+test('shares the six-character approval code separately from the private link', async (t) => {
+  let copied;
+  setup(t, { clipboard: { writeText: async (text) => { copied = text; } } });
+  await shareTripInvite({ ...trip, joinCode: '0123456789ABCDEF0123456789ABCDEF', shortCode: 'ABC234' });
+  assert.match(copied, /Code: ABC234/);
+  assert.match(copied, /join\/0123456789ABCDEF0123456789ABCDEF/);
+});
+
+test('reports when sharing is unavailable or fails', async (t) => {
+  const navigator = {};
+  setup(t, navigator);
+  await assert.rejects(shareTripInvite(trip), /Sharing is unavailable/);
+  navigator.clipboard = { writeText: async () => { throw new Error('Clipboard denied'); } };
+  await assert.rejects(shareTripInvite(trip), /Clipboard denied/);
+});
