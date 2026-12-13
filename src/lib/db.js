@@ -9,6 +9,7 @@ export const watchMyTrips = (...a) => impl.watchMyTrips(...a);
 export const watchTrip = (...a) => impl.watchTrip(...a);
 export const watchExpenses = (...a) => impl.watchExpenses(...a);
 export const watchPayments = (...a) => impl.watchPayments(...a);
+export const watchTripActivity = (...a) => impl.watchTripActivity(...a);
 export const recordPayment = (...a) => impl.recordPayment(...a);
 export const reviewPayment = (...a) => impl.reviewPayment(...a);
 export const createTrip = (...a) => impl.createTrip(...a);

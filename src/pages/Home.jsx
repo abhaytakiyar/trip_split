@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, Plus, Ticket, Calendar, Users, MoreHorizontal, Share2, Pencil, Trash2 } from 'lucide-react';
+import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips } from '../lib/db';
-import { tripBg, prettyDate, daysBetween, todayISO, haptic } from '../lib/format';
+import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchJoinRequests, watchTripActivity } from '../lib/db';
+import { tripBg, prettyDate, daysBetween, todayISO, haptic, money, TRIP_CARD_HEIGHT } from '../lib/format';
 import { canManageTrip, tripIsReadOnly, tripRole } from '../lib/permissions';
+import { tripAttention } from '../lib/tripAttention';
+import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus } from '../lib/tripActivity';
 import { shareTripInvite } from '../lib/shareTrip';
 import { ActionConfirmation, Sheet, Empty, useToast, Avatar, ThemeToggle, VersionTag, AppFooter } from '../components/ui';
+import { useExpenseDrafts } from '../components/ExpenseSync';
 import TripForm from '../components/TripForm';
 import ProfileSheet from '../components/ProfileSheet';
 
@@ -20,12 +23,79 @@ function tripStatus(t) {
   return { label: `Day ${daysBetween(t.startDate, today) + 1} · Live`, cls: 'live' };
 }
 
-function TripCard({ trip, index, onActions }) {
+function loadSeen(uid) {
+  try {
+    return { ids: loadActivityReadStatus(localStorage, uid), error: '' };
+  } catch (error) {
+    return { ids: [], error: `Could not load read status: ${error.message}` };
+  }
+}
+
+function activityTime(item) {
+  const ms = item.createdAt?.toMillis?.() ?? item.createdAt;
+  return typeof ms === 'number' && Number.isFinite(ms) ? ms : 0;
+}
+
+function TripCard({ trip, index, onActions, onSummary }) {
+  const { user, demo } = useAuth();
+  const drafts = useExpenseDrafts();
+  const [expenses, setExpenses] = useState({ items: null, error: '' });
+  const [payments, setPayments] = useState({ items: null, error: '' });
+  const [requests, setRequests] = useState({ items: null, error: '' });
+  const [activity, setActivity] = useState({ items: null, error: '' });
   const timer = useRef(null);
   const press = useRef(null);
   const suppressClick = useRef(false);
   const actionButton = useRef(null);
   const status = tripStatus(trip);
+  const canReviewRequests = !demo && !tripIsReadOnly(trip) && canManageTrip(tripRole(trip, user.uid));
+
+  useEffect(() => {
+    setExpenses({ items: null, error: '' });
+    setPayments({ items: null, error: '' });
+    const stopExpenses = watchExpenses(trip.id,
+      (items) => setExpenses({ items, error: '' }),
+      (error) => setExpenses({ items: null, error: error.message || String(error) }));
+    const stopPayments = watchPayments(trip.id,
+      (items) => setPayments({ items, error: '' }),
+      (error) => setPayments({ items: null, error: error.message || String(error) }));
+    const stopActivity = watchTripActivity(trip.id,
+      (items) => setActivity({ items, error: '' }),
+      (error) => setActivity({ items: null, error: error.message || String(error) }));
+    return () => { stopExpenses(); stopPayments(); stopActivity(); };
+  }, [trip.id]);
+  useEffect(() => {
+    setRequests({ items: null, error: '' });
+    if (!canReviewRequests) return undefined;
+    return watchJoinRequests(trip.id,
+      (items) => setRequests({ items, error: '' }),
+      (error) => setRequests({ items: null, error: error.message || String(error) }));
+  }, [trip.id, canReviewRequests]);
+
+  const attention = tripAttention({
+    trip, uid: user.uid, expenses: expenses.items, payments: payments.items,
+    requests: canReviewRequests ? requests.items : null, drafts
+  });
+  const badges = [
+    attention.requests > 0 && `${attention.requests} join ${attention.requests === 1 ? 'request' : 'requests'}`,
+    attention.payments > 0 && `${attention.payments} ${attention.payments === 1 ? 'payment' : 'payments'} to confirm`,
+    attention.sync > 0 && `${attention.sync} ${attention.sync === 1 ? 'change' : 'changes'} to sync`,
+    attention.syncReview > 0 && `${attention.syncReview} sync ${attention.syncReview === 1 ? 'issue' : 'issues'}`,
+    attention.flagged > 0 && `${attention.flagged} flagged`,
+    attention.net !== null && `${attention.net < 0 ? 'You owe' : 'You get back'} ${money(Math.abs(attention.net), trip.currency)}`
+  ].filter(Boolean);
+  const errors = [
+    expenses.error && { label: 'Expenses unavailable', detail: expenses.error },
+    payments.error && { label: 'Payments unavailable', detail: payments.error },
+    canReviewRequests && requests.error && { label: 'Join requests unavailable', detail: requests.error },
+    activity.error && { label: 'Activity unavailable', detail: activity.error }
+  ].filter(Boolean);
+  const loading = (!expenses.items && !expenses.error) || (!payments.items && !payments.error)
+    || (canReviewRequests && !requests.items && !requests.error) || (!activity.items && !activity.error);
+
+  useEffect(() => {
+    onSummary(trip.id, { badges, errors, loading, activity: activity.items || [], activityReady: !!activity.items && !activity.error });
+  }, [trip, expenses, payments, requests, activity, drafts, canReviewRequests, onSummary]);
 
   const cancelPress = () => {
     clearTimeout(timer.current);
@@ -57,9 +127,16 @@ function TripCard({ trip, index, onActions }) {
   const endPress = (event) => {
     if (press.current?.id === event.pointerId) cancelPress();
   };
+  const avatars = <div className="avatar-stack" role="group" aria-label={`${trip.members.length} trip ${trip.members.length === 1 ? 'member' : 'members'}`}>
+    {trip.members.slice(0, 5).map((m) => <Avatar key={m.id} member={m} size={28} />)}
+    {trip.members.length > 5 && <span className="avatar more">+{trip.members.length - 5}</span>}
+  </div>;
+  const indicator = (badges.length > 0 || errors.length > 0 || loading) && <div className="trip-attention">
+    <span>{errors.length ? 'Updates unavailable' : loading ? 'Checking updates…' : `${badges.length} ${badges.length === 1 ? 'area' : 'areas'} to review`}</span>
+  </div>;
 
   return (
-    <div className="trip-card" style={{ background: tripBg(trip), animationDelay: `${index * 60}ms` }}>
+    <div className={`trip-card ${trip.cover ? 'has-cover' : ''}`} style={{ height: TRIP_CARD_HEIGHT, background: tripBg(trip, { lightCoverOverlay: true }), animationDelay: `${index * 60}ms` }}>
       <Link to={`/trip/${trip.id}`} className="trip-card-link"
         onPointerDown={startPress} onPointerMove={movePress} onPointerUp={endPress} onPointerCancel={endPress}
         onClick={(event) => {
@@ -72,14 +149,15 @@ function TripCard({ trip, index, onActions }) {
           <span className="trip-emoji">{trip.emoji}</span>
           <span className={`status ${status.cls}`}>{status.label}</span>
         </div>
-        <h3>{trip.name}</h3>
-        <div className="trip-meta">
-          <span><Calendar size={14} /> {prettyDate(trip.startDate)} – {prettyDate(trip.endDate)}</span>
-          <span><Users size={14} /> {trip.members.length}</span>
+        <div className="trip-card-summary">
+          <h3>{trip.name}</h3>
+          <div className="trip-meta">
+            <span><Calendar size={14} /> {prettyDate(trip.startDate)} – {prettyDate(trip.endDate)}</span>
+          </div>
         </div>
-        <div className="avatar-stack">
-          {trip.members.slice(0, 5).map((m) => <Avatar key={m.id} member={m} size={28} />)}
-          {trip.members.length > 5 && <span className="avatar more">+{trip.members.length - 5}</span>}
+        <div className="trip-card-footer">
+          {indicator}
+          {avatars}
         </div>
       </Link>
       <button ref={actionButton} type="button" className="icon-btn light trip-card-actions"
@@ -92,6 +170,7 @@ function TripCard({ trip, index, onActions }) {
 
 export default function Home() {
   const { user, logout, demo } = useAuth();
+  const drafts = useExpenseDrafts();
   const nav = useNavigate();
   const toast = useToast();
   const [trips, setTrips] = useState(null);
@@ -99,10 +178,18 @@ export default function Home() {
   const [code, setCode] = useState('');
   const [selectedTripId, setSelectedTripId] = useState(null);
   const [busyAction, setBusyAction] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState('');
+  const [summaries, setSummaries] = useState({});
+  const [readStatus, setReadStatus] = useState(() => loadSeen(user.uid));
+  const { ids: seen, error: seenError } = readStatus;
   const actionTrigger = useRef(null);
   const profileTrigger = useRef(null);
+  const bellTrigger = useRef(null);
+  const signOutTrigger = useRef(null);
   const openingTouch = useRef(false);
 
+  const onSummary = useCallback((id, summary) => setSummaries((current) => ({ ...current, [id]: summary })), []);
   useEffect(() => watchMyTrips(user.uid, setTrips), [user.uid]);
   useEffect(() => {
     if (sheet !== 'tripActions') return;
@@ -162,10 +249,34 @@ export default function Home() {
       toast(err.message, 'err');
     } finally { setBusyAction(false); }
   };
+  const closeSignOut = () => {
+    if (signingOut) return;
+    setSheet(null);
+    setSignOutError('');
+    signOutTrigger.current?.focus();
+  };
+  const confirmSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    setSignOutError('');
+    try { await logout(); }
+    catch (error) { setSignOutError(error.message || 'Could not sign out. Please try again.'); }
+    finally { setSigningOut(false); }
+  };
 
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const first = (user.displayName || user.email || '').split(/[\s@]/)[0];
+  const activeTrips = trips || [];
+  const activities = activeTrips.flatMap((trip) => (summaries[trip.id]?.activity || []).map((item) => ({ ...item, trip })))
+    .sort((a, b) => activityTime(b) - activityTime(a));
+  const unread = activities.filter((item) => !seen.includes(`${item.trip.id}:${item.id}`));
+  const pendingCount = activeTrips.reduce((sum, trip) => sum + (summaries[trip.id]?.badges.length || 0), 0);
+  const markRead = () => {
+    try {
+      setReadStatus({ ids: saveActivityReadStatus(localStorage, user.uid, seen, activities), error: '' });
+    } catch (error) { setReadStatus((current) => ({ ...current, error: `Could not save read status: ${error.message}` })); }
+  };
 
   return (
     <div className="page home">
@@ -178,28 +289,62 @@ export default function Home() {
         <div className="row gap">
           <VersionTag />
           <ThemeToggle />
-          <button className="icon-btn" onClick={logout} aria-label="Sign out"><LogOut size={20} /></button>
+          <button ref={bellTrigger} className="icon-btn notification-bell" type="button" aria-label={`Notifications, ${pendingCount} pending categories, ${unread.length} unread activity`} aria-haspopup="dialog" onClick={() => setSheet('notifications')}>
+            <Bell size={20} />{(pendingCount > 0 || unread.length > 0) && <span className="notification-dot" />}
+          </button>
+          <button ref={signOutTrigger} type="button" className="icon-btn" onClick={() => setSheet('signOut')} aria-label="Sign out" aria-haspopup="dialog" aria-expanded={sheet === 'signOut'}><LogOut size={20} /></button>
         </div>
       </header>
 
       <div className="quick-row">
-        <button className="quick" onClick={() => { haptic(); setSheet('new'); }}><Plus /> <span>New trip</span></button>
-        <button className="quick alt" onClick={() => { haptic(); setSheet('join'); }}><Ticket /> <span>Join trip</span></button>
+        <button className="quick" onClick={() => { haptic(); setSheet('new'); }}><span className="quick-icon"><Plus size={21} /></span><span>New trip</span></button>
+        <button className="quick alt" onClick={() => { haptic(); setSheet('join'); }}><span className="quick-icon"><Ticket size={21} /></span><span>Join trip</span></button>
       </div>
 
       <h2 className="section-title">Your trips</h2>
-      {trips === null && <div className="skeleton-list"><div /><div /></div>}
+      {trips === null && <div className="skeleton-list" role="status" aria-label="Loading trips"><div /><div /></div>}
       {trips?.length === 0 && (
         <Empty emoji="🧳" title="No trips yet" text="Create a trip and invite your crew, or join one with a code."
           action={<button className="btn primary" onClick={() => setSheet('new')}><Plus size={18} /> Start a trip</button>} />
       )}
       <div className="trip-list">
-        {trips?.map((trip, i) => <TripCard key={trip.id} trip={trip} index={i} onActions={openActions} />)}
+        {trips?.map((trip, i) => <TripCard key={trip.id} trip={trip} index={i} onActions={openActions} onSummary={onSummary} />)}
       </div>
 
       <AppFooter />
 
       <ProfileSheet open={sheet === 'profile'} onClose={() => { setSheet(null); profileTrigger.current?.focus(); }} />
+
+      <Sheet open={sheet === 'signOut'} onClose={closeSignOut} title="Sign out" closeDisabled={signingOut}>
+        {signOutError && <p className="error" role="alert">{signOutError}</p>}
+        <ActionConfirmation message="Are you sure you want to sign out?"
+          detail={drafts.length ? 'Some expense changes still need to sync or be reviewed. They stay on this device; sign in with the same account to continue.' : undefined}
+          confirmLabel="Sign out" busy={signingOut} onConfirm={confirmSignOut} onCancel={closeSignOut} destructive={false} />
+      </Sheet>
+
+      <Sheet open={sheet === 'notifications'} onClose={() => { setSheet(null); bellTrigger.current?.focus(); }} title="Notifications" tall autoFocusClose>
+        <div className="notifications">
+          <h4>Needs attention</h4>
+          {trips === null && <p className="muted small">Loading trips…</p>}
+          {trips !== null && activeTrips.every((trip) => summaries[trip.id] && !summaries[trip.id].badges.length && !summaries[trip.id].errors.length && !summaries[trip.id].loading) && <p className="muted small">Nothing to review right now.</p>}
+          {activeTrips.map((trip) => {
+            const summary = summaries[trip.id];
+            return <div key={trip.id}>
+              {!summary && <p className="muted small">Checking {trip.name}…</p>}
+              {summary?.loading && <p className="muted small">Checking {trip.name}…</p>}
+              {summary?.errors.map((error) => <p className="notification-error" key={error.label}>{trip.name}: {error.label} — {error.detail}</p>)}
+              {summary?.badges.map((badge) => <Link className="notification-item" key={badge} to={`/trip/${trip.id}`}><strong>{badge}</strong><span>{trip.name}</span></Link>)}
+            </div>;
+          })}
+          <div className="notification-heading"><h4>Recent activity</h4>{unread.length > 0 && <button className="link small" onClick={markRead}>Mark read</button>}</div>
+          {seenError && <p className="notification-error">{seenError}</p>}
+          {!activities.length && trips !== null && activeTrips.every((trip) => summaries[trip.id]?.activityReady) && <p className="muted small">No recent activity yet.</p>}
+          {activities.map((item) => <Link className="notification-item" key={`${item.trip.id}:${item.id}`} to={`/trip/${item.trip.id}`}>
+            <strong>{!seen.includes(`${item.trip.id}:${item.id}`) && <span className="activity-unread" />}{ACTIVITY_LABELS[item.type]}</strong>
+            <span>{item.trip.name} · {item.trip.members.find((member) => member.uid === item.actorUid)?.name || 'Trip member'}{activityTime(item) ? ` · ${new Date(activityTime(item)).toLocaleString()}` : ''}</span>
+          </Link>)}
+        </div>
+      </Sheet>
 
       <Sheet open={sheet === 'new'} onClose={() => setSheet(null)} title="New trip ✨" tall>
         <TripForm withFriends onSubmit={async (data, friends) => {
@@ -226,7 +371,7 @@ export default function Home() {
         </div>
       </Sheet>
 
-      <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canManage} onClose={closeActions} title="Edit trip ✏️" tall>
+      <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canManage} onClose={closeActions} title="Edit trip ✏️">
         {selectedTrip && canManage && <TripForm
           initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDate, budget: selectedTrip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => {

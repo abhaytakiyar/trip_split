@@ -5,6 +5,7 @@ import App from './App';
 import { registerUpdates } from './lib/appUpdates';
 import { applyTheme } from './lib/theme';
 import { suppressContextMenus } from './lib/contextMenu';
+import '@fontsource-variable/inter';
 import './styles.css';
 
 applyTheme();

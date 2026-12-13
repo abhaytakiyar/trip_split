@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Plus, X, ImagePlus, Crop } from 'lucide-react';
-import { CURRENCIES, THEMES, todayISO, tripBg } from '../lib/format';
+import { CURRENCIES, THEMES, prettyDate, todayISO, TRIP_CARD_HEIGHT } from '../lib/format';
 import { calendarDate } from '../lib/calendar';
 import { checkMemberLimit } from '../lib/permissions';
 import CoverCropper from './CoverCropper';
@@ -21,6 +21,7 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
   const startError = calendarDate(t.startDate) ? '' : 'Choose a start date.';
   const endError = !calendarDate(t.endDate) ? 'Choose an end date.'
     : !startError && t.endDate < t.startDate ? 'End date cannot be before start date.' : '';
+  const previewDates = [t.startDate, t.endDate].filter(calendarDate).map((date) => prettyDate(date)).join(' – ');
 
   const closeCropper = () => {
     if (cropSrc?.startsWith('blob:')) URL.revokeObjectURL(cropSrc);
@@ -49,38 +50,54 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
   };
 
   return (
-    <form onSubmit={submit} className="stack">
+    <form onSubmit={submit} className="stack trip-form">
       {cropSrc ? (
         <CoverCropper src={cropSrc} trip={t} onCancel={closeCropper} onDone={(dataUrl) => { set('cover', dataUrl); closeCropper(); }} />
       ) : (
-        <>
-          <div className="trip-cover-editor" style={{ background: tripBg(t) }}>
-            <span className="trip-emoji">{t.emoji}</span>
-            <div className="trip-cover-actions">
-              <label className="trip-cover-action">
-                <ImagePlus size={16} /> {t.cover ? 'Change photo' : 'Add photo'}
-                <input type="file" accept="image/*" className="visually-hidden" aria-label={t.cover ? 'Change cover photo' : 'Add cover photo'} onChange={(e) => {
-                  const f = e.target.files[0];
-                  if (f) setCropSrc(URL.createObjectURL(f));
-                  e.target.value = '';
-                }} />
-              </label>
-              {t.cover && <button type="button" className="trip-cover-action" onClick={() => setCropSrc(t.cover)} aria-label="Adjust cover photo"><Crop size={16} /></button>}
-              {t.cover && <button type="button" className="trip-cover-action" onClick={() => set('cover', '')} aria-label="Remove cover photo"><X size={16} /></button>}
+        <div className="trip-cover-editor">
+          <div className="trip-form-heading"><span>Trip cover</span><small>Photo optional</small></div>
+          <div className="trip-cover-preview" style={{ height: TRIP_CARD_HEIGHT, background: !t.cover ? THEMES[t.theme || 0] : undefined }}>
+            {t.cover && <img src={t.cover} alt="Trip cover preview" />}
+            <div className="trip-cover-preview-content" aria-hidden="true">
+              <span className="trip-cover-preview-label">Dashboard preview</span>
+              <div className="trip-cover-preview-title">
+                <span className="trip-cover-preview-emoji">{t.emoji}</span>
+                <div><strong>{t.name.trim() || 'Your next trip'}</strong>{previewDates && <small>{previewDates}</small>}</div>
+              </div>
             </div>
           </div>
-        </>
+          <div className="trip-cover-actions">
+            <label className="trip-cover-action">
+              <ImagePlus size={16} /> {t.cover ? 'Change photo' : 'Add photo'}
+              <input type="file" accept="image/*" className="visually-hidden" aria-label={t.cover ? 'Change cover photo' : 'Add cover photo'} onChange={(e) => {
+                const f = e.target.files[0];
+                if (f) setCropSrc(URL.createObjectURL(f));
+                e.target.value = '';
+              }} />
+            </label>
+            {t.cover && <button type="button" className="trip-cover-action" onClick={() => setCropSrc(t.cover)}><Crop size={16} /> Crop</button>}
+            {t.cover && <button type="button" className="trip-cover-action" onClick={() => set('cover', '')}><X size={16} /> Remove</button>}
+          </div>
+        </div>
       )}
-      <input className="input" placeholder="Trip name (e.g. Goa 2026 🔥)" value={t.name} onChange={(e) => set('name', e.target.value)} required maxLength={60} />
-      <div className="emoji-row">
-        {EMOJIS.map((em) => (
-          <button type="button" key={em} className={`emoji-pick ${t.emoji === em ? 'on' : ''}`} onClick={() => set('emoji', em)}>{em}</button>
-        ))}
+      <label className="field"><span>Trip name</span>
+        <input className="input" placeholder="e.g. Goa 2026" value={t.name} onChange={(e) => set('name', e.target.value)} required maxLength={60} />
+      </label>
+      <div className="field">
+        <span>Trip icon</span>
+        <div className="emoji-row" role="group" aria-label="Trip icon">
+          {EMOJIS.map((em) => (
+            <button type="button" key={em} className={`emoji-pick ${t.emoji === em ? 'on' : ''}`} onClick={() => set('emoji', em)} aria-pressed={t.emoji === em}>{em}</button>
+          ))}
+        </div>
       </div>
-      <div className="theme-row">
-        {THEMES.map((g, i) => (
-          <button type="button" key={i} className={`theme-dot ${t.theme === i ? 'on' : ''}`} style={{ background: g }} onClick={() => set('theme', i)} aria-label={`Theme ${i + 1}`} />
-        ))}
+      <div className="field">
+        <span>Trip color</span>
+        <div className="theme-row" role="group" aria-label="Trip color">
+          {THEMES.map((g, i) => (
+            <button type="button" key={i} className={`theme-dot ${t.theme === i ? 'on' : ''}`} onClick={() => set('theme', i)} aria-label={`Theme ${i + 1}`} aria-pressed={t.theme === i}><span style={{ background: g }} /></button>
+          ))}
+        </div>
       </div>
       <div className="grid2">
         <DatePicker label="Starts" value={t.startDate} onChange={(value) => set('startDate', value)} required error={startError} />

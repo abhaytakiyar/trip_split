@@ -8,6 +8,7 @@ const releases = [
   { version: '1.1.0' },
   { version: '1.0.0' }
 ];
+const release = (version) => RELEASE_NOTES.find((item) => item.version === version);
 
 test('shows the current release on a device with no recorded release', () => {
   assert.deepEqual(unseenReleases(releases, '1.2.0', null), [releases[0]]);
@@ -34,17 +35,26 @@ test('shows consolidated v1.0 once even when the previous notice history recorde
   ]);
   const storage = { getItem: (key) => entries.get(key) ?? null };
 
-  assert.deepEqual(unseenReleasesForUser(storage, 'alice', '1.0.0'), [RELEASE_NOTES[1]]);
+  assert.deepEqual(unseenReleasesForUser(storage, 'alice', '1.0.0'), [release('1.0.0')]);
   entries.set(`${SEEN_RELEASE_KEY}:alice`, '1.0.0');
   assert.deepEqual(unseenReleasesForUser(storage, 'alice', '1.0.0'), []);
-  assert.deepEqual(unseenReleasesForUser(storage, 'bob', '1.0.0'), [RELEASE_NOTES[1]]);
+  assert.deepEqual(unseenReleasesForUser(storage, 'bob', '1.0.0'), [release('1.0.0')]);
 });
 
 test('shows v1.1 after a user has seen v1.0', () => {
   const entries = new Map([[`${SEEN_RELEASE_KEY}:alice`, '1.0.0']]);
   const storage = { getItem: (key) => entries.get(key) ?? null };
 
-  assert.deepEqual(unseenReleasesForUser(storage, 'alice', '1.1.0'), [RELEASE_NOTES[0]]);
+  assert.deepEqual(unseenReleasesForUser(storage, 'alice', '1.1.0'), [release('1.1.0')]);
   entries.set(`${SEEN_RELEASE_KEY}:alice`, '1.1.0');
   assert.deepEqual(unseenReleasesForUser(storage, 'alice', '1.1.0'), []);
+});
+
+test('shows v1.2 after a user has seen v1.1', () => {
+  const entries = new Map([[`${SEEN_RELEASE_KEY}:alice`, '1.1.0']]);
+  const storage = { getItem: (key) => entries.get(key) ?? null };
+
+  assert.deepEqual(unseenReleasesForUser(storage, 'alice', '1.2.0'), [release('1.2.0')]);
+  entries.set(`${SEEN_RELEASE_KEY}:alice`, '1.2.0');
+  assert.deepEqual(unseenReleasesForUser(storage, 'alice', '1.2.0'), []);
 });

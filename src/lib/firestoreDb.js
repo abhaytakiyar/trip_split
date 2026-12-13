@@ -1,6 +1,6 @@
 import {
   collection, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, orderBy, query,
-  serverTimestamp, where, runTransaction, arrayUnion
+  serverTimestamp, where, runTransaction, arrayUnion, writeBatch, limit
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { canManageTrip, checkMemberLimit, tripRole } from './permissions';
@@ -10,6 +10,7 @@ import { normalizeProfile } from './profile';
 import { amountInCents } from './payments';
 import { todayISO } from './format';
 import { decodeExpense, encodeExpense } from './financialProof';
+import { tripChangeTypes } from './tripActivity';
 
 export const uid8 = () => Math.random().toString(36).slice(2, 10);
 
@@ -92,6 +93,13 @@ export function watchExpenses(tripId, cb, onError) {
 export function watchPayments(tripId, cb, onError) {
   return onSnapshot(collection(db, 'trips', tripId, 'payments'), (snapshot) => cb(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), onError);
 }
+const activityCol = (tripId) => collection(db, 'trips', tripId, 'activity');
+const activityData = (type) => ({ type, actorUid: auth.currentUser.uid, createdAt: serverTimestamp() });
+const addActivity = (writer, tripId, type) => writer.set(doc(activityCol(tripId)), activityData(type));
+export function watchTripActivity(tripId, cb, onError) {
+  return onSnapshot(query(activityCol(tripId), orderBy('createdAt', 'desc'), limit(50)),
+    (snapshot) => cb(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), onError);
+}
 export async function recordPayment(trip, user, debt) {
   const fromIndex = trip.members.findIndex((member) => member.id === debt.from && member.uid === user.uid);
   const toIndex = trip.members.findIndex((member) => member.id === debt.to);
@@ -101,16 +109,22 @@ export async function recordPayment(trip, user, debt) {
     throw new Error('Both payer and recipient must be active trip members.');
   }
   if (amountCents === null || amountCents <= 0 || amountCents >= 10000000000) throw new Error('Enter a valid payment amount.');
-  await setDoc(doc(collection(db, 'trips', trip.id, 'payments')), {
+  const batch = writeBatch(db);
+  batch.set(doc(collection(db, 'trips', trip.id, 'payments')), {
     paidBy: debt.from, to: debt.to, payerUid: user.uid, recipientUid: recipient.uid, fromIndex, toIndex,
     amountCents, amount: amountCents / 100, date: todayISO(), status: 'pending', createdAt: serverTimestamp()
   });
+  addActivity(batch, trip.id, 'payment_recorded');
+  await batch.commit();
 }
 export async function reviewPayment(tripId, paymentId, uid, confirmed) {
   if (auth.currentUser?.uid !== uid) throw new Error('Sign in before reviewing a payment.');
-  await updateDoc(doc(db, 'trips', tripId, 'payments', paymentId), {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'trips', tripId, 'payments', paymentId), {
     status: confirmed ? 'confirmed' : 'rejected', reviewedBy: uid, reviewedAt: serverTimestamp()
   });
+  if (confirmed) addActivity(batch, tripId, 'payment_confirmed');
+  await batch.commit();
 }
 
 export async function createTrip(user, data, extraNames = []) {
@@ -149,6 +163,7 @@ export async function updateTrip(tripId, data) {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists()) throw new Error('Trip not found');
     tx.update(ref, data);
+    if (!data.deleted) tripChangeTypes(snapshot.data(), data).forEach((type) => addActivity(tx, tripId, type));
   });
 }
 export const deleteTrip = (tripId) => updateTrip(tripId, {
@@ -245,6 +260,7 @@ export async function reviewJoinRequest(tripId, requestUid, approve, guestId) {
     }
     tx.update(tripRef, { members, memberUids: [...trip.memberUids, requestUid], joinMemberIndex: index, approvedRequestUid: requestUid });
     tx.update(requestRef, { status: 'approved', reviewedBy: auth.currentUser.uid, reviewedAt: serverTimestamp() });
+    addActivity(tx, tripId, 'member_joined');
   });
 }
 
@@ -271,6 +287,7 @@ export async function joinTrip(tripId, user, claimMemberId) {
       members.push({ ...meAsMember(user), id: user.uid });
     }
     tx.update(ref, { members, memberUids: [...t.memberUids, user.uid], joinMemberIndex: idx });
+    addActivity(tx, tripId, 'member_joined');
   });
 }
 
@@ -330,6 +347,7 @@ export async function syncExpenseDraft(op) {
       else if (op.action === 'update') tx.set(ref, encodeExpense({ ...current, ...op.data, lastDraftId: op.operationId }));
       else throw new Error('Unknown expense draft action.');
     }
+    addActivity(tx, op.tripId, { create: 'expense_added', update: 'expense_updated', delete: 'expense_deleted' }[op.action]);
     return { status: 'synced' };
   });
 }
@@ -355,6 +373,7 @@ export async function changeTripAccess(tripId, action, targetUid) {
         adminUids: admins.filter((uid) => uid !== targetUid),
         joinCode: code
       });
+      addActivity(tx, tripId, 'member_removed');
     }
     else throw new Error('Unknown membership action');
   });
@@ -378,6 +397,9 @@ export async function addExpensesBulk(tripId, list, guests = [], options = {}) {
       }
       if (Object.keys(updates).length) tx.update(tripRef, updates);
       list.forEach((expense, index) => tx.set(expenseRefs[index], encodeExpense({ ...expense, createdAt: serverTimestamp() })));
+      if (list.length) addActivity(tx, tripId, 'expense_added');
+      if (guests.length) addActivity(tx, tripId, 'member_joined');
+      if (updates.startDate || updates.endDate) addActivity(tx, tripId, 'trip_updated');
     });
     return;
   }

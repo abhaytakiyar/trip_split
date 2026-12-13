@@ -1,6 +1,15 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { money, serializeCSV } from './format.js';
+import { money, serializeCSV, tripBg } from './format.js';
+
+test('photo overlay option preserves cover positioning and does not change theme backgrounds', () => {
+  const themedTrip = { theme: 2 };
+  assert.equal(tripBg(themedTrip, { lightCoverOverlay: true }), tripBg(themedTrip));
+  const photoTrip = { cover: 'data:image/jpeg;base64,abc' };
+  const background = tripBg(photoTrip, { lightCoverOverlay: true });
+  assert.match(background, /url\(data:image\/jpeg;base64,abc\) center\/cover$/);
+  assert.notEqual(background, tripBg(photoTrip));
+});
 
 test('money preserves two decimals in totals, large amounts, and zero balances', () => {
   assert.equal(money(123.45, 'INR'), '₹123.45');

@@ -10,18 +10,18 @@ import CurrencyInput from './CurrencyInput';
 import DatePicker from './DatePicker';
 import { ActionConfirmation, Avatar, Sheet, useToast } from './ui';
 
-export default function ExpenseSheet({ open, onClose, trip, me, uid, expense, preset }) {
+export default function ExpenseSheet({ open, onClose, trip, me, uid, expense, preset, canDelete }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const close = (result) => { setConfirmingDelete(false); onClose(result); };
   return (
     <Sheet open={open} onClose={close} tall
-      title={confirmingDelete ? 'Delete expense' : expense ? 'Edit' : (preset?.type === 'settlement' ? 'Record payment 💸' : 'Add expense 🧾')}>
-      {open && <ExpenseForm key={expense?.id || 'new'} {...{ trip, me, uid, expense, preset, confirmingDelete, setConfirmingDelete }} onClose={close} />}
+      title={confirmingDelete && canDelete ? 'Delete expense' : expense ? 'Edit' : (preset?.type === 'settlement' ? 'Record payment 💸' : 'Add expense 🧾')}>
+      {open && <ExpenseForm key={expense?.id || 'new'} {...{ trip, me, uid, expense, preset, canDelete, confirmingDelete, setConfirmingDelete }} onClose={close} />}
     </Sheet>
   );
 }
 
-function ExpenseForm({ onClose, trip, me, uid, expense, preset, confirmingDelete, setConfirmingDelete }) {
+function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confirmingDelete, setConfirmingDelete }) {
   const toast = useToast();
   const members = expense ? trip.members : trip.members.filter((m) => !m.uid || trip.memberUids.includes(m.uid));
   const allIds = members.map((m) => m.id);
@@ -113,6 +113,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, confirmingDelete
 
   const remove = async () => {
     if (busy) return;
+    if (!canDelete) return toast('Your expense permissions have changed', 'err');
     setBusy(true);
     try {
       const result = await deleteExpense(trip.id, expense.id, originalExpense.current);
@@ -123,7 +124,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, confirmingDelete
 
   const perHead = selected.length ? amt / selected.length : 0;
 
-  if (confirmingDelete) return (
+  if (confirmingDelete && canDelete) return (
     <ActionConfirmation message={<>Delete <b>{expense.title}</b>?</>}
       detail="It will be removed from trip balances. The record will be retained."
       confirmLabel="Delete expense" busy={busy} onConfirm={remove} onCancel={() => setConfirmingDelete(false)} />
@@ -251,7 +252,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, confirmingDelete
 
       <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
       <div className="row gap">
-        {expense && <button type="button" className="btn danger" aria-label="Delete expense" disabled={busy} onClick={() => setConfirmingDelete(true)}><Trash2 size={18} /></button>}
+        {expense && canDelete && <button type="button" className="btn danger" aria-label="Delete expense" disabled={busy} onClick={() => setConfirmingDelete(true)}><Trash2 size={18} /></button>}
         <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
       </div>
     </form>

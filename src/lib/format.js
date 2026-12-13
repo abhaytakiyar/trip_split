@@ -1,4 +1,5 @@
 export const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'THB', 'SGD', 'JPY', 'AUD', 'IDR', 'VND', 'LKR', 'NPR'];
+export const TRIP_CARD_HEIGHT = 224;
 
 export function money(n, currency = 'INR') {
   const amount = Math.abs(n || 0) < 0.005 ? 0 : n;
@@ -47,8 +48,8 @@ export const THEMES = [
   'linear-gradient(135deg,#3dd6ff,#00e0a4)'
 ];
 
-export const tripBg = (t) => (t.cover
-  ? `linear-gradient(180deg, rgba(11,8,32,.15), rgba(11,8,32,.8)), url(${t.cover}) center/cover`
+export const tripBg = (t, { lightCoverOverlay = false } = {}) => (t.cover
+  ? `${lightCoverOverlay ? 'var(--cover-photo-overlay)' : 'linear-gradient(180deg, rgba(11,8,32,.15), rgba(11,8,32,.8))'}, url(${t.cover}) center/cover`
   : THEMES[t.theme || 0]);
 
 export const nowTime = () => new Date().toTimeString().slice(0, 5);

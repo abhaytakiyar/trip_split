@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { tripRole, canManageTrip, canEditExpense, checkMemberLimit, tripIsReadOnly } from './permissions.js';
+import { tripRole, canManageTrip, canEditExpense, canDeleteExpense, checkMemberLimit, tripIsReadOnly } from './permissions.js';
 
 test('allows ten participants and treats larger trips as read-only', () => {
   assert.doesNotThrow(() => checkMemberLimit(10));
@@ -22,15 +22,20 @@ test('roles are scoped to active members and explicit ownership', () => {
   assert.equal(tripRole({ ...trip, deleted: true }, 'owner'), null);
 });
 
-test('members may edit only their own expenses', () => {
+test('active members may edit expenses, but may delete only their own', () => {
   const expense = { createdBy: 'member' };
   assert.equal(canManageTrip('owner'), true);
   assert.equal(canManageTrip('admin'), true);
   assert.equal(canManageTrip('member'), false);
-  assert.equal(canEditExpense('owner', expense, 'owner'), true);
-  assert.equal(canEditExpense('admin', expense, 'admin'), true);
-  assert.equal(canEditExpense('member', expense, 'member'), true);
-  assert.equal(canEditExpense('member', expense, 'other'), false);
-  assert.equal(canEditExpense('member', {}, 'member'), false);
-  assert.equal(canEditExpense(null, expense, 'member'), false);
+  assert.equal(canEditExpense('owner'), true);
+  assert.equal(canEditExpense('admin'), true);
+  assert.equal(canEditExpense('member'), true);
+  assert.equal(canEditExpense(null), false);
+  assert.equal(canDeleteExpense('owner', expense, 'owner'), true);
+  assert.equal(canDeleteExpense('admin', expense, 'admin'), true);
+  assert.equal(canDeleteExpense('member', expense, 'member'), true);
+  assert.equal(canDeleteExpense('member', expense, 'other'), false);
+  assert.equal(canDeleteExpense('member', {}, 'member'), false);
+  assert.equal(canDeleteExpense('member', {}, undefined), false);
+  assert.equal(canDeleteExpense(null, expense, 'member'), false);
 });

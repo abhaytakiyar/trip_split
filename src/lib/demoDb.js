@@ -5,6 +5,7 @@ import { canManageTrip, checkMemberLimit, tripRole } from './permissions';
 import { splitwiseDateUpdates } from './tripDates';
 import { amountInCents } from './payments';
 import { todayISO } from './format';
+import { tripChangeTypes } from './tripActivity';
 
 export { meAsMember, uid8, DEMO_UID };
 
@@ -156,6 +157,16 @@ export const watchExpenses = (tripId, cb) => subscribe(() =>
 
 export const watchPayments = (tripId, cb) => subscribe(() => cb(Object.values(state.payments?.[tripId] || {}).map(clone)));
 
+export const watchTripActivity = (tripId, cb) => subscribe(() =>
+  cb(Object.values(state.activity?.[tripId] || {}).map(clone).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50)));
+
+function addActivity(tripId, type, target = state) {
+  const id = uid8() + uid8();
+  target.activity ||= {};
+  target.activity[tripId] ||= {};
+  target.activity[tripId][id] = { id, type, actorUid: DEMO_UID, createdAt: Date.now() };
+}
+
 export async function recordPayment(trip, user, debt) {
   const current = state.trips[trip.id];
   const payer = current?.members.find((member) => member.id === debt.from && member.uid === user.uid);
@@ -168,6 +179,7 @@ export async function recordPayment(trip, user, debt) {
   state.payments[trip.id] ||= {};
   state.payments[trip.id][id] = { id, paidBy: payer.id, to: recipient.id, payerUid: payer.uid, recipientUid: recipient.uid,
     amountCents, amount: amountCents / 100, date: todayISO(), status: 'pending', createdAt: Date.now() };
+  addActivity(trip.id, 'payment_recorded');
   commit();
 }
 
@@ -178,6 +190,7 @@ export async function reviewPayment(tripId, paymentId, uid, confirmed) {
   payment.status = confirmed ? 'confirmed' : 'rejected';
   payment.reviewedBy = uid;
   payment.reviewedAt = Date.now();
+  if (confirmed) addActivity(tripId, 'payment_confirmed');
   commit();
 }
 
@@ -192,6 +205,7 @@ export async function createTrip(user, data, extraNames = []) {
 }
 
 export async function updateTrip(tripId, data) {
+  tripChangeTypes(state.trips[tripId], data).forEach((type) => addActivity(tripId, type));
   state.trips[tripId] = { ...state.trips[tripId], ...data };
   commit();
 }
@@ -223,22 +237,26 @@ export async function joinTrip(tripId, user, claimMemberId) {
   if (idx >= 0) t.members[idx] = { ...t.members[idx], uid: user.uid, ...(user.uid === DEMO_UID ? initialDemoProfile(state, user) : {}) };
   else { checkMemberLimit(t.members.length + 1); t.members.push(demoMember(user)); }
   t.memberUids.push(user.uid);
+  addActivity(tripId, 'member_joined');
   commit();
 }
 
 export async function addExpense(tripId, data) {
   const id = uid8();
   (state.expenses[tripId] ||= {})[id] = { ...data, id, createdAt: Date.now() };
+  addActivity(tripId, 'expense_added');
   commit();
 }
 
 export async function updateExpense(tripId, id, data) {
   state.expenses[tripId][id] = { ...state.expenses[tripId][id], ...data };
+  addActivity(tripId, 'expense_updated');
   commit();
 }
 
 export async function deleteExpense(tripId, id) {
   state.expenses[tripId][id].deleted = true;
+  addActivity(tripId, 'expense_deleted');
   commit();
 }
 
@@ -254,6 +272,7 @@ export async function changeTripAccess(tripId, action, targetUid) {
   } else if (action === 'remove' || action === 'leave') {
     trip.memberUids = trip.memberUids.filter((uid) => uid !== targetUid);
     trip.adminUids = admins.filter((uid) => uid !== targetUid);
+    addActivity(tripId, 'member_removed');
   } else throw new Error('Unknown membership action');
   commit();
 }
@@ -271,5 +290,10 @@ export async function addExpensesBulk(tripId, list, guests = [], options = {}) {
   const tripUpdates = { ...dateUpdates };
   if (guests.length) tripUpdates.members = [...trip.members, ...guests];
   const trips = Object.keys(tripUpdates).length ? { ...state.trips, [tripId]: { ...trip, ...tripUpdates } } : state.trips;
-  commit({ ...state, trips, expenses: { ...state.expenses, [tripId]: expenses } });
+  const next = { ...state, trips, expenses: { ...state.expenses, [tripId]: expenses },
+    activity: { ...state.activity, [tripId]: { ...state.activity?.[tripId] } } };
+  if (list.length) addActivity(tripId, 'expense_added', next);
+  if (guests.length) addActivity(tripId, 'member_joined', next);
+  if (dateUpdates.startDate || dateUpdates.endDate) addActivity(tripId, 'trip_updated', next);
+  commit(next);
 }

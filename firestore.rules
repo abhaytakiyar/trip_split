@@ -398,6 +398,20 @@ service cloud.firestore {
           ));
       }
 
+      match /activity/{activityId} {
+        allow read: if isMember(tripId);
+        allow create: if signedIn()
+          && (isMember(tripId) || (active(getAfter(/databases/$(database)/documents/trips/$(tripId)).data)
+            && request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(tripId)).data.memberUids))
+          && request.resource.data.keys().hasOnly(['type', 'actorUid', 'createdAt'])
+          && request.resource.data.keys().hasAll(['type', 'actorUid', 'createdAt'])
+          && request.resource.data.actorUid == request.auth.uid
+          && request.resource.data.createdAt == request.time
+          && request.resource.data.type in ['expense_added', 'expense_updated', 'expense_deleted',
+            'payment_recorded', 'payment_confirmed', 'member_joined', 'member_removed', 'trip_updated'];
+        allow update, delete: if false;
+      }
+
       match /payments/{paymentId} {
         allow read: if isMember(tripId);
         allow create: if isMember(tripId)
@@ -443,8 +457,6 @@ service cloud.firestore {
         allow update: if canWriteExpense(tripId)
           && resource.data.type == 'expense'
           && resource.data.get('deleted', false) == false
-          && (owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data)
-            || resource.data.get('createdBy', '') == request.auth.uid)
           && (
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'title', 'amount', 'paidBy', 'payerAmounts', 'to', 'date', 'time', 'category', 'splits',
@@ -454,7 +466,9 @@ service cloud.firestore {
             && validExpensePresentation(request.resource.data)
             && validFinancials(request.resource.data, getAfter(/databases/$(database)/documents/trips/$(tripId)).data.members)
             || (
-              request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'deletedAt', 'deletedBy', 'lastDraftId'])
+              (owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data)
+                || resource.data.get('createdBy', '') == request.auth.uid)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['deleted', 'deletedAt', 'deletedBy', 'lastDraftId'])
               && request.resource.data.deleted == true
               && request.resource.data.deletedAt == request.time
               && request.resource.data.deletedBy == request.auth.uid

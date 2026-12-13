@@ -20,6 +20,10 @@ export function canManageTrip(role) {
   return role === 'owner' || role === 'admin';
 }
 
-export function canEditExpense(role, expense, uid) {
-  return canManageTrip(role) || (role === 'member' && expense.createdBy === uid);
+export function canEditExpense(role) {
+  return canManageTrip(role) || role === 'member';
+}
+
+export function canDeleteExpense(role, expense, uid) {
+  return canManageTrip(role) || (role === 'member' && Boolean(uid) && expense.createdBy === uid);
 }

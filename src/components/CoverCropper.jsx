@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ZoomIn, ZoomOut, RotateCcw, Check, Move } from 'lucide-react';
-import { prettyDate, money } from '../lib/format';
+import { prettyDate, TRIP_CARD_HEIGHT } from '../lib/format';
+import { calendarDate } from '../lib/calendar';
 
 // Same aspect ratio as the trip header so the preview matches what gets saved.
 export const COVER_ASPECT = 6 / 5;
@@ -12,10 +13,12 @@ export default function CoverCropper({ src, trip, onDone, onCancel }) {
   const frameRef = useRef(null);
   const [img, setImg] = useState(null);
   const [frame, setFrame] = useState({ w: 0, h: 0 });
+  const [viewportWidth, setViewportWidth] = useState(window.innerWidth);
   const [zoom, setZoom] = useState(1);
   const [pos, setPos] = useState({ x: 0, y: 0 });
   const [dragging, setDragging] = useState(false);
   const [touched, setTouched] = useState(false);
+  const [preview, setPreview] = useState('dashboard');
   const pointers = useRef(new Map());
   const pinch = useRef(null);
 
@@ -29,6 +32,7 @@ export default function CoverCropper({ src, trip, onDone, onCancel }) {
     const measure = () => {
       const w = frameRef.current?.clientWidth || 0;
       setFrame({ w, h: w / COVER_ASPECT });
+      setViewportWidth(window.innerWidth);
     };
     measure();
     window.addEventListener('resize', measure);
@@ -118,8 +122,14 @@ export default function CoverCropper({ src, trip, onDone, onCancel }) {
     setPos({ x: (frame.w - img.width * base) / 2, y: (frame.h - img.height * base) / 2 });
   };
 
+  const dashboardWidth = viewportWidth >= 720
+    ? (Math.min(viewportWidth, 880) - 48 - 14) / 2
+    : Math.min(viewportWidth, 560) - 32;
+  const dates = [trip.startDate, trip.endDate].filter(calendarDate).map((date) => prettyDate(date)).join(' – ');
+
   return (
     <div className="cropper">
+      <small className="muted">Adjust photo</small>
       <div
         ref={frameRef}
         className={`crop-frame ${dragging ? 'dragging' : ''}`}
@@ -130,21 +140,6 @@ export default function CoverCropper({ src, trip, onDone, onCancel }) {
           <img src={src} alt="" draggable={false} className="crop-img"
             style={{ width: dispW, height: dispH, transform: `translate(${pos.x}px, ${pos.y}px)` }} />
         )}
-        {/* Live replica of the trip header overlay */}
-        <div className="crop-overlay">
-          <div className="row between"><span className="icon-btn light fake" /><span className="icon-btn light fake" /></div>
-          <div className="crop-hero-title">
-            <span className="trip-emoji big">{trip.emoji}</span>
-            <div>
-              <h1>{trip.name || 'Your epic trip'}</h1>
-              <p>{prettyDate(trip.startDate)} – {prettyDate(trip.endDate)}</p>
-            </div>
-          </div>
-          <div className="hero-stats">
-            <div><small>Group spend</small><b>{money(0, trip.currency)}</b></div>
-            <div><small>You are</small><b>Settled ✨</b></div>
-          </div>
-        </div>
         <div className="crop-grid" />
         {!touched && <div className="crop-hint"><Move size={14} /> Drag to move · pinch to zoom</div>}
       </div>
@@ -156,7 +151,27 @@ export default function CoverCropper({ src, trip, onDone, onCancel }) {
         <button type="button" className="icon-btn" onClick={reset} aria-label="Reset"><RotateCcw size={18} /></button>
       </div>
 
-      <div className="row gap">
+      {img && frame.w > 0 && <div className="cover-previews">
+        <div className="cover-preview-switch" role="group" aria-label="Preview location">
+          {[['dashboard', 'Dashboard'], ['trip', 'Trip']].map(([value, label]) => (
+            <button type="button" key={value} aria-pressed={preview === value} onClick={() => setPreview(value)}>{label}</button>
+          ))}
+        </div>
+        <small className="muted">Cropping can vary with screen size and content.</small>
+        <div className={`cover-preview ${preview}`}>
+          <div className="cover-preview-photo" style={{ aspectRatio: preview === 'dashboard' ? `${dashboardWidth} / ${TRIP_CARD_HEIGHT}` : '6 / 5' }}>
+            <svg viewBox={`0 0 ${frame.w} ${frame.h}`} preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+              <image href={src} x={pos.x} y={pos.y} width={dispW} height={dispH} />
+            </svg>
+            <div className="cover-preview-content">
+              <span className={`trip-emoji ${preview === 'trip' ? 'big' : ''}`}>{trip.emoji}</span>
+              <div><b>{trip.name || 'Trip name'}</b>{dates && <small>{dates}</small>}</div>
+            </div>
+          </div>
+        </div>
+      </div>}
+
+      <div className="row gap cover-crop-actions">
         <button type="button" className="btn ghost" onClick={onCancel}>Cancel</button>
         <button type="button" className="btn primary block" onClick={apply} disabled={!img}><Check size={18} /> Use this cover</button>
       </div>

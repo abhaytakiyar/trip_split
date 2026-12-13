@@ -1,6 +1,16 @@
 // Add new releases at the beginning, keeping earlier releases unchanged.
 export const RELEASE_NOTES = [
   {
+    version: '1.2.0',
+    changes: [
+      'See pending requests, payments, expense sync issues, flagged expenses and unsettled balances on the dashboard.',
+      'View recent trip activity in the in-app notification bell. Older activity may be missing; this is not a trusted audit log or push notification service.',
+      'Enjoy refreshed trip cards, cover photo previews, trip layouts and typography.',
+      'Active members can edit expenses; deletion remains limited to the creator, owner or an admin.',
+      'Confirm before signing out, with a reminder when expense changes need syncing or review.'
+    ]
+  },
+  {
     version: '1.1.0',
     changes: [
       'Added owner, admin, and member controls. Access protection is not yet production-ready.',

@@ -8,7 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { watchTrip, watchExpenses, watchPayments, recordPayment, reviewPayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, watchJoinRequests, reviewJoinRequest, uid8 } from '../lib/db';
 import { computeBalances, simplifyDebts, shareOf } from '../lib/balances';
 import { confirmedSettlements, paymentsOf } from '../lib/payments';
-import { tripRole, tripIsReadOnly, canManageTrip, canEditExpense, checkMemberLimit } from '../lib/permissions';
+import { tripRole, tripIsReadOnly, canManageTrip, canEditExpense, canDeleteExpense, checkMemberLimit } from '../lib/permissions';
 import { shareTripInvite } from '../lib/shareTrip';
 import { CATEGORIES } from '../lib/classifier';
 import { money, prettyDate, prettyTime, dayLabel, daysBetween, todayISO, downloadCSV, haptic, tripBg } from '../lib/format';
@@ -155,10 +155,25 @@ export default function Trip() {
   const dayNo = today < trip.startDate ? 0 : Math.min(daysBetween(trip.startDate, today) + 1, tripDays);
   const myNet = me ? bal.net[me.id] || 0 : 0;
   const owner = trip.ownerId ? trip.members.find((member) => member.uid === trip.ownerId) : null;
+  const summary = <>
+    <div className="hero-stats">
+      <div><small>Group spend</small><b className="count-up">{money(total, cur)}</b></div>
+      <div className={myNet >= 0 ? 'pos' : 'neg'}>
+        <small>{Math.abs(myNet) < 0.01 ? 'You are' : myNet > 0 ? 'You get back' : 'You owe'}</small>
+        <b>{Math.abs(myNet) < 0.01 ? 'Settled ✨' : money(Math.abs(myNet), cur)}</b>
+      </div>
+    </div>
+    {trip.budget > 0 && (
+      <div className="budget">
+        <div className="budget-bar"><i style={{ width: `${Math.min((total / trip.budget) * 100, 100)}%` }} className={total > trip.budget ? 'over' : ''} /></div>
+        <small>{Math.round((total / trip.budget) * 100)}% of {money(trip.budget, cur)} budget</small>
+      </div>
+    )}
+  </>;
 
   return (
     <div className="page trip-page">
-      <div className={`trip-hero ${trip.cover ? 'has-cover' : ''}`} style={{ background: tripBg(trip) }}>
+      <div className={`trip-hero ${trip.cover ? 'has-cover' : ''}`} style={{ background: tripBg(trip, { lightCoverOverlay: true }) }}>
         <div className="row between">
           <button className="icon-btn light" onClick={() => nav('/')} aria-label="Back"><ArrowLeft size={20} /></button>
           <div className="row gap">
@@ -175,20 +190,9 @@ export default function Trip() {
             <p>Trip owner: {owner ? `${owner.name}${owner.uid === user.uid ? ' (you)' : ''}` : 'Unavailable'}</p>
           </div>
         </div>
-        <div className="hero-stats">
-          <div><small>Group spend</small><b className="count-up">{money(total, cur)}</b></div>
-          <div className={myNet >= 0 ? 'pos' : 'neg'}>
-            <small>{Math.abs(myNet) < 0.01 ? 'You are' : myNet > 0 ? 'You get back' : 'You owe'}</small>
-            <b>{Math.abs(myNet) < 0.01 ? 'Settled ✨' : money(Math.abs(myNet), cur)}</b>
-          </div>
-        </div>
-        {trip.budget > 0 && (
-          <div className="budget">
-            <div className="budget-bar"><i style={{ width: `${Math.min((total / trip.budget) * 100, 100)}%` }} className={total > trip.budget ? 'over' : ''} /></div>
-            <small>{Math.round((total / trip.budget) * 100)}% of {money(trip.budget, cur)} budget</small>
-          </div>
-        )}
+        {!trip.cover && summary}
       </div>
+      {trip.cover && <div className="photo-trip-summary">{summary}</div>}
 
       {readOnly ? <p className="error">This trip has more than 10 participants and is read-only until it is reviewed.</p>
         : !role && <p className="error">This trip needs an ownership review before changes can be made.</p>}
@@ -209,7 +213,7 @@ export default function Trip() {
       </nav>
 
       <div className="tab-body" key={tab}>
-        {tab === 'feed' && <Feed {...{ trip, expenses, byId, me, role, uid: user.uid, onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import') }} />}
+        {tab === 'feed' && <Feed {...{ trip, expenses, byId, me, role, onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import') }} />}
         {tab === 'balances' && <Balances {...{ trip, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }} />}
         {tab === 'insights' && <Insights {...{ trip, spends, bal, byId, total, me }} />}
         {tab === 'crew' && <Crew {...{ trip, me, user, demo, role, expenses, toast, readOnly }} />}
@@ -222,9 +226,10 @@ export default function Trip() {
         <button className="fab" onClick={() => { haptic(); setFab(!fab); }} aria-label="Add"><Plus size={28} /></button>
       </div>}
 
-      <ExpenseSheet open={sheet === 'expense'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expense={editing} preset={preset} />
+      <ExpenseSheet open={sheet === 'expense'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expense={editing} preset={preset}
+        canDelete={Boolean(editing && canDeleteExpense(role, editing, user.uid))} />
       <ImportSheet open={sheet === 'import'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expenses={expenses} />
-      <Sheet open={sheet === 'editTrip'} onClose={() => setSheet(null)} title="Edit trip ✏️" tall>
+      <Sheet open={sheet === 'editTrip'} onClose={() => setSheet(null)} title="Edit trip ✏️">
         <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => { await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅'); }} />
       </Sheet>
@@ -249,7 +254,7 @@ export default function Trip() {
 }
 
 /* ---------------------------------- Timeline ---------------------------------- */
-function Feed({ trip, expenses, byId, me, role, uid, onOpen, onAdd, onImport }) {
+function Feed({ trip, expenses, byId, me, role, onOpen, onAdd, onImport }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState('all');
   const flaggedCount = expenses.filter((e) => e.flagged).length;
@@ -298,7 +303,7 @@ function Feed({ trip, expenses, byId, me, role, uid, onOpen, onAdd, onImport }) 
                 </div>
                 <small className="muted">{money(dayTotal, trip.currency)}</small>
               </div>
-              {items.map((e, i) => <ExpenseRow key={e.id} e={e} trip={trip} byId={byId} me={me} onClick={e.type !== 'settlement' && canEditExpense(role, e, uid) ? () => onOpen(e) : undefined} delay={i} />)}
+              {items.map((e, i) => <ExpenseRow key={e.id} e={e} trip={trip} byId={byId} me={me} onClick={e.type !== 'settlement' && canEditExpense(role) ? () => onOpen(e) : undefined} delay={i} />)}
             </section>
           );
         })}
@@ -368,10 +373,10 @@ function Balances({ trip, bal, debts, byId, me, user, payments, paymentsLoaded, 
 
   return (
     <>
-      <h3 className="section-title">Who owes whom</h3>
-      <p className="muted small">Recorded payments affect balances only after the recipient confirms receiving them.</p>
-      {!paymentsLoaded && <p className="muted small">Loading payments; balances may be incomplete.</p>}
-      {paymentError && <p className="error">Payments could not be loaded: {paymentError}. Balances may be incomplete.</p>}
+      <h3 className="section-title balance-title">Who owes whom</h3>
+      <p className="muted small balance-notice">Recorded payments affect balances only after the recipient confirms receiving them.</p>
+      {!paymentsLoaded && <p className="muted small balance-notice">Loading payments; balances may be incomplete.</p>}
+      {paymentError && <p className="error balance-notice">Payments could not be loaded: {paymentError}. Balances may be incomplete.</p>}
       {draft && <form className="card glass stack" onSubmit={submit}>
         <b>Record payment to {byId[draft.to]?.name}</b>
         <CurrencyInput className="input" aria-label="Payment amount" currency={cur} value={amount} onChange={setAmount} />
@@ -442,7 +447,7 @@ function SpendingTotals({ trip, bal, me }) {
   return (
     <div className="card glass">
       <h3>Spending by person</h3>
-      <p className="muted small">Paid is what each person paid upfront. Share is their own portion, including personal expenses. Settlements are not included.</p>
+      <p className="muted small spending-description">Paid is what each person paid upfront. Share is their own portion, including personal expenses. Settlements are not included.</p>
       <div className="stack">
         {trip.members.map((m) => (
           <div key={m.id} className="pvc">
@@ -502,7 +507,14 @@ function Insights({ trip, spends, bal, byId, total, me }) {
       <div className="card glass">
         <h3>Biggest splurges 💸</h3>
         {top.map((e, i) => (
-          <div key={e.id} className="top-row"><span className="rank">#{i + 1}</span><span className="grow ellipsis">{CATEGORIES[e.category]?.emoji} {e.title}</span><small className="muted">{payerNames(e, byId)}</small><b>{money(e.amount, cur)}</b></div>
+          <div key={e.id} className="top-row">
+            <span className="rank">#{i + 1}</span>
+            <div className="top-row-details">
+              <span>{CATEGORIES[e.category]?.emoji} {e.title}</span>
+              <small className="muted">{payerNames(e, byId)}</small>
+            </div>
+            <b>{money(e.amount, cur)}</b>
+          </div>
         ))}
       </div>
     </div>
@@ -644,7 +656,7 @@ function Crew({ trip, me, user, demo, role, expenses, toast, readOnly }) {
         </div>)}
       </div>}
 
-      <div className="card glass stack">
+      <div className="card glass stack travellers-card">
         <h3>Travellers ({trip.members.length})</h3>
         <small className="muted">{demo ? 'Your demo profile is shared across active trips.' : 'Profile details are visible to trip members.'}</small>
         {trip.members.map((m) => (
