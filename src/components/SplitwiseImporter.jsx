@@ -28,6 +28,8 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
   const [scanConflicts, setScanConflicts] = useState({});
   const [scanStatus, setScanStatus] = useState('');
   const [screenshotMatchedKeys, setScreenshotMatchedKeys] = useState({});
+  const [step, setStep] = useState(1);
+  const [reviewFilter, setReviewFilter] = useState('matched');
   const [busy, setBusy] = useState(false);
   const importLock = useRef(false);
   const screenshotTexts = useRef([]);
@@ -90,6 +92,8 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
       setScreenshotMatchedKeys({});
       screenshotTexts.current = [];
       setData({ ...parsed, sheetName });
+      setStep(1);
+      setReviewFilter('matched');
     } catch (error) {
       toast(`Could not read Splitwise file: ${error.message}`, 'err');
     } finally { setBusy(false); }
@@ -281,8 +285,31 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
   const datesChange = Object.keys(dateUpdates).length > 0;
   const outsideCount = data.dateRange ? expenses.filter((expense) => expense.date
     && (expense.date < data.dateRange.startDate || expense.date > data.dateRange.endDate)).length : 0;
+  const hasScreenshotMatches = Object.keys(screenshotMatchedKeys).length > 0;
+  const matchedRows = data.expenses.filter((row) => !row.error
+    && (!hasScreenshotMatches ? selected[row.key] : screenshotMatchedKeys[row.key] && selected[row.key]));
+  const skippedRows = data.expenses.filter((row) => !row.error
+    && (hasScreenshotMatches ? !screenshotMatchedKeys[row.key] : false));
+  const importAmount = matchedRows.reduce((sum, row) => sum + (selected[row.key] ? row.amount : 0), 0);
+  const stepItems = [
+    ['Export', 0],
+    ['People', 1],
+    ['Screenshots', 2],
+    ['Review', 3]
+  ];
   return (
     <div className="stack">
+      <div className="splitwise-stepper" aria-label="Splitwise import progress">
+        {stepItems.map(([label, index]) => (
+          <button type="button" key={label}
+            className={step === index || (index === 0 && step >= 1) ? 'on' : ''}
+            aria-current={step === index ? 'step' : undefined}
+            disabled={index === 0 || index > step + 1}
+            onClick={() => index > 0 && setStep(index)}>
+            <span>{index === 0 ? '✓' : index}</span><small>{label}</small>
+          </button>
+        ))}
+      </div>
       {data.dateRange && <p className="muted small">Export range: {data.dateRange.startDate} – {data.dateRange.endDate}</p>}
       {dateError && <p className="error">{dateError}</p>}
       {outsideCount > 0 && <p className="muted small">{outsideCount} existing expense(s) are outside this range and will not be deleted.</p>}
@@ -292,13 +319,13 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
       {data.sheetName && <p className="muted small">Workbook sheet: {data.sheetName}</p>}
       {data.paymentsSkipped > 0 && <p className="muted small">{data.paymentsSkipped} payment(s) skipped.</p>}
       {!count && <p className="muted small">Select one or more expenses to continue.</p>}
-      {count > 0 && (memberErrors.some(Boolean) || dateError || pendingCount > 0) && (
+      {step === 1 && count > 0 && (memberErrors.some(Boolean) || dateError || pendingCount > 0) && (
         <div className="card glass splitwise-status" aria-live="polite">
           <span>{memberErrors.some(Boolean) ? 'Match all Splitwise members' : pendingCount > 0 ? 'Review highlighted expense amounts' : dateError}</span>
           {pendingCount > 0 && <small>{pendingCount} expense(s)</small>}
         </div>
       )}
-      <details className="splitwise-screenshot-tools">
+      {step === 2 && <details className="splitwise-screenshot-tools" open>
         <summary>Optional: fill from screenshots</summary>
         <div className="stack">
         <label className="field">
@@ -336,8 +363,8 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
         </label>
         {scanStatus && <p className="muted small" role="status">{scanStatus}</p>}
         </div>
-      </details>
-      <details className="splitwise-member-tools" open={memberErrors.some(Boolean)}>
+      </details>}
+      {step === 1 && <details className="splitwise-member-tools" open>
         <summary>Match Splitwise members</summary>
         <div className="stack">
         {data.members.map((name, i) => (
@@ -374,9 +401,20 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
           </div>
         ))}
         </div>
-      </details>
-      <div className="splitwise-rows">
-        {data.expenses.map((row) => (
+      </details>}
+      {step === 3 && <div className="splitwise-rows">
+        <div className="splitwise-review-summary" role="status" aria-live="polite">
+          <div><small>Matched</small><strong>{matchedRows.length}</strong></div>
+          <div><small>Skipped</small><strong>{skippedRows.length}</strong></div>
+          <div><small>Import total</small><strong>{money(importAmount / 100, trip.currency)}</strong></div>
+        </div>
+        {skippedRows.length > 0 && (
+          <div className="splitwise-review-filter" role="group" aria-label="Review filter">
+            <button type="button" className={reviewFilter === 'matched' ? 'on' : ''} onClick={() => setReviewFilter('matched')}>Matched</button>
+            <button type="button" className={reviewFilter === 'skipped' ? 'on' : ''} onClick={() => setReviewFilter('skipped')}>Skipped</button>
+          </div>
+        )}
+        {reviewFilter === 'matched' && matchedRows.map((row) => (
           <div className="card glass splitwise-row" key={row.key}>
             <label className="splitwise-select">
               <input type="checkbox" checked={Boolean(selected[row.key])} disabled={Boolean(row.error) || busy}
@@ -440,10 +478,26 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
             )}
           </div>
         ))}
-      </div>
+        {reviewFilter === 'skipped' && <div className="splitwise-skipped-list">
+          {skippedRows.map((row) => (
+            <div key={row.key} className="splitwise-skipped-row">
+              <span>{row.title}</span>
+              <small>{row.date} · {money(row.amount / 100, trip.currency)}</small>
+            </div>
+          ))}
+          {!skippedRows.length && <p className="muted small">No skipped transactions.</p>}
+        </div>}
+      </div>}
       <div className="sticky-cta">
-        <button type="button" className="btn ghost" disabled={busy} onClick={() => setData(null)}>Back</button>
-        <button type="button" className="btn primary block" disabled={busy || !count || Boolean(dateError)} onClick={importExpenses}>{busy ? 'Importing…' : `Import ${count} expenses`}</button>
+        <button type="button" className="btn ghost" disabled={busy} onClick={() => step === 1 ? setData(null) : setStep(step - 1)}>
+          {step === 1 ? 'Back' : 'Previous'}
+        </button>
+        {step < 3 ? (
+          <button type="button" className="btn primary block" disabled={busy || (step === 1 && memberErrors.some(Boolean)) || Boolean(dateError)}
+            onClick={() => setStep(step + 1)}>{step === 1 ? 'Continue to screenshots' : 'Review matched transactions'}</button>
+        ) : (
+          <button type="button" className="btn primary block" disabled={busy || !count || Boolean(dateError)} onClick={importExpenses}>{busy ? 'Importing…' : `Import ${count} expenses`}</button>
+        )}
       </div>
     </div>
   );

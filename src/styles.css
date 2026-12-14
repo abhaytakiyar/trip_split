@@ -528,6 +528,24 @@ input[type='date']::-webkit-calendar-picker-indicator { filter: invert(1); }
 .splitwise-member.compact .grid2 { gap: 6px; }
 .splitwise-member.compact .field { gap: 4px; }
 .splitwise-member.compact .field > span { font-size: 0.72rem; }
+.splitwise-stepper { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.splitwise-stepper button { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px; border-radius: 12px; color: var(--muted); background: var(--card); }
+.splitwise-stepper button span { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--soft); font-size: 0.72rem; }
+.splitwise-stepper button small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.splitwise-stepper button.on { color: var(--text); border: 1px solid var(--violet); }
+.splitwise-stepper button.on span { background: var(--grad); color: #fff; }
+.splitwise-review-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.splitwise-review-summary div { min-height: 68px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 12px; background: var(--card); text-align: center; }
+.splitwise-review-summary small { color: var(--muted); }
+.splitwise-review-summary strong { margin-top: 3px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.splitwise-review-filter { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.splitwise-review-filter button { min-height: 44px; border-radius: 12px; background: var(--card); color: var(--muted); }
+.splitwise-review-filter button.on { background: rgba(124, 92, 255, 0.16); color: var(--text); border: 1px solid var(--violet); }
+.splitwise-skipped { border-radius: 12px; background: var(--card); padding: 10px 12px; }
+.splitwise-skipped summary { cursor: pointer; color: var(--muted); font-weight: 600; }
+.splitwise-skipped-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.splitwise-skipped-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.splitwise-skipped-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .split-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: 12px; background: var(--card); opacity: 0.55; transition: 0.15s; }
 .split-row.on { opacity: 1; }
 .split-who { display: flex; align-items: center; gap: 8px; flex: 1; text-align: left; padding: 4px 0; }
