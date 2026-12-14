@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FileUp, Lock, ClipboardPaste, Flag, Sparkles } from 'lucide-react';
-import { parseStatement, parsePastedText } from '../lib/statementParser';
+import { parseStatementWithMetadata, parsePastedText, reconcileStatementTransactions } from '../lib/statementParser';
 import { classifyAll, CATEGORIES } from '../lib/classifier';
 import { addExpensesBulk } from '../lib/db';
 import { money, haptic } from '../lib/format';
@@ -51,6 +51,7 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
   const [splitWith, setSplitWith] = useState(() => members.map((m) => m.id));
   const [ocrSource, setOcrSource] = useState(false);
   const [ocrConfirmed, setOcrConfirmed] = useState(false);
+  const [statementMetadata, setStatementMetadata] = useState(null);
   const [progress, setProgress] = useState('');
   const importLock = useRef(false);
 
@@ -58,8 +59,9 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
     setRows((current) => current?.map((row) => ({ ...row, duplicateConfirmed: false })) || null);
   }, [expenses]);
 
-  const process = (txns, usedOcr = false) => {
-    const classified = classifyAll(txns, { startDate: trip.startDate, endDate: trip.endDate });
+  const process = (txns, usedOcr = false, metadata = null) => {
+    const reconciled = reconcileStatementTransactions(txns);
+    const classified = classifyAll(reconciled, { startDate: trip.startDate, endDate: trip.endDate });
     const candidates = classified.map((t, i) => ({ ...t, key: i }));
     const out = candidates.map((t) => {
       const dup = possibleStatementDuplicate(t, candidates, expenses, payer);
@@ -68,6 +70,7 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
     });
     if (!out.length) { toast('No transactions found. Check the document or try a clearer image.', 'err'); return; }
     setOcrSource(usedOcr);
+    setStatementMetadata(metadata);
     setOcrConfirmed(false);
     setRows(out);
     haptic(20);
@@ -80,11 +83,12 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
     setProgress('Reading and classifying…');
     try {
       let usedOcr = false;
-      const transactions = await parseStatement(f, pw || undefined, {
+      const result = await parseStatementWithMetadata(f, pw || undefined, {
         onOcr: () => { usedOcr = true; },
-        onProgress: setProgress
+        onProgress: setProgress,
+        comparePaddle: false
       });
-      process(transactions, usedOcr);
+      process(result.transactions, usedOcr || result.document.scannedPages > 0, result.document);
       setNeedPw(false);
     } catch (e) {
       if (e.code === 'PASSWORD') { setNeedPw(true); if (pw) toast('Wrong password', 'err'); }
@@ -216,6 +220,10 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
         <div className="warn"><b>{stats.flagged}</b><small>look personal</small></div>
       </div>
       {ocrSource && <p className="error">OCR can misread or miss transactions. Compare dates, amounts, descriptions and debit/credit types with the original document.</p>}
+      {statementMetadata?.pages?.length > 0 && <p className="muted small">
+        Source: {statementMetadata.type === 'mixed' ? 'digital + scanned pages' : statementMetadata.type}
+        {statementMetadata.scannedPages > 0 ? ` · ${statementMetadata.scannedPages} scanned page(s)` : ''}
+      </p>}
       <p className="muted small">Credits are shown for review but cannot be imported as expenses. Possible duplicates are skipped unless you confirm them.</p>
 
       <div className="row between">
@@ -242,6 +250,11 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
               <DatePicker label="Date" value={r.date || ''} onChange={(value) => setRow(r.key, { date: value })} />
               <label className="field"><span>Amount ({trip.currency})</span><input className="input" type="number" min="0.01" step="0.01" value={r.amount} onChange={(e) => setRow(r.key, { amount: e.target.value })} /></label>
             </div>
+            {(r.pageNumber || r.referenceNumber || r.confidence != null) && <p className="muted small">
+              {r.pageNumber ? `Page ${r.pageNumber}` : 'Source'}
+              {r.referenceNumber ? ` · Ref ${r.referenceNumber}` : ''}
+              {r.confidence != null ? ` · ${r.engine || 'OCR'} confidence ${Math.round(r.confidence * 100)}%` : ''}
+            </p>}
             <label className="field"><span>Transaction type</span><select className="input" value={r.isDebit ? 'debit' : 'credit'} onChange={(e) => setRow(r.key, { isDebit: e.target.value === 'debit' })}><option value="debit">Debit / expense</option><option value="credit">Credit / refund (not imported)</option></select></label>
             {r.flagReasons.length > 0 && (
               <div className="flags">{r.flagReasons.map((f) => <span key={f}><Flag size={11} /> {f}</span>)}</div>

@@ -1,5 +1,7 @@
 import Papa from 'papaparse';
 import { createLocalOcrWorker } from './localOcr.js';
+import { normalizeTesseractResult } from './ocrEngines.js';
+import { measureImageQuality, preprocessImageWithOpenCv } from './ocrPreprocessing.js';
 
 const MAX_FILE_BYTES = 15 * 1024 * 1024;
 const MAX_PDF_PAGES = 30;
@@ -57,6 +59,33 @@ function detectDayFirst(strings) {
   return dayFirst ?? true;
 }
 
+function lineText(line) {
+  return typeof line === 'string' ? line : String(line?.text || '');
+}
+
+function lineMetadata(line, text) {
+  if (typeof line === 'string') return { text, pageNumber: null, engine: 'native', confidence: null, boundingBox: null };
+  return {
+    text,
+    pageNumber: line.pageNumber ?? null,
+    engine: line.engine || 'native',
+    confidence: line.confidence ?? null,
+    boundingBox: line.boundingBox || null
+  };
+}
+
+function extractReference(text) {
+  const patterns = [
+    /\b(?:utr|ref(?:erence)?(?:\s*(?:no|number|#))?|txn(?:\s*id)?|cheque)\s*[:#-]?\s*([a-z0-9][a-z0-9/-]{3,30})\b/i,
+    /\b([A-Z]{3,8}[0-9]{6,18})\b/
+  ];
+  for (const pattern of patterns) {
+    const match = pattern.exec(text);
+    if (match) return match[1];
+  }
+  return null;
+}
+
 export function parseAmount(v) {
   if (v == null) return null;
   if (typeof v === 'number') return v;
@@ -97,6 +126,7 @@ function parseCSV(text) {
     const iCredit = col(H.credit, [iDate, iDesc, iDebit]);
     const iType = head.findIndex((c) => H.type.test(c));
     const iAmt = col(H.amount, [iDate, iDesc, iDebit, iCredit, head.findIndex((c) => /balance/i.test(c))]);
+    const iBalance = head.findIndex((c) => /\bbalance\b/i.test(c));
 
     const data = rows.slice(hIdx + 1);
     const amtVals = iAmt >= 0 ? data.map((r) => parseAmount(r[iAmt])).filter((n) => n != null) : [];
@@ -121,7 +151,18 @@ function parseCSV(text) {
         else isDebit = hasNegatives ? a < 0 : true;
       }
       if (!amount) continue;
-      out.push({ date: d.iso, description: description || 'Transaction', amount, isDebit });
+      out.push({
+        date: d.iso,
+        description: description || 'Transaction',
+        amount,
+        isDebit,
+        balanceAfter: iBalance >= 0 ? parseAmount(r[iBalance]) : null,
+        referenceNumber: extractReference(r.join(' ')),
+        pageNumber: null,
+        engine: 'csv',
+        confidence: 1,
+        boundingBox: null
+      });
     }
     return out;
   }
@@ -135,13 +176,15 @@ const CREDIT_WORDS = /\b(credited|received|refund(?:ed)?|reversal|cashback|depos
 const DEBIT_WORDS = /\b(debited|spent|paid|sent|purchase|withdrawn|txn of|dr\.?)\b/i;
 
 function parseLines(lines, allowUndatedSms = false) {
-  const dayFirst = detectDayFirst(lines.slice(0, 600));
+  const textLines = lines.map(lineText);
+  const dayFirst = detectDayFirst(textLines.slice(0, 600));
   const out = [];
   let prevBalance = null;
   let last = null;
 
   for (const raw of lines) {
-    const line = raw.replace(/\s+/g, ' ').trim();
+    const metadata = lineMetadata(raw, lineText(raw).replace(/\s+/g, ' ').trim());
+    const line = metadata.text;
     if (!line) continue;
     if (/\b(failed|declined|unsuccessful|cancelled|canceled|rejected)\b/i.test(line)) continue;
     const d = findDate(line, dayFirst);
@@ -162,11 +205,13 @@ function parseLines(lines, allowUndatedSms = false) {
     }
 
     let amount = Math.abs(amounts[0].val);
+    let balanceAfter = null;
     let isDebit;
     if (undatedSms) {
       isDebit = !CREDIT_WORDS.test(line);
     } else if (amounts.length >= 2) {
       const balance = Math.abs(amounts[amounts.length - 1].val);
+      balanceAfter = balance;
       if (prevBalance != null) {
         isDebit = balance < prevBalance;
         const diff = Math.abs(prevBalance - balance);
@@ -190,7 +235,19 @@ function parseLines(lines, allowUndatedSms = false) {
       .replace(/\b\d{9,}\b/g, ' ')
       .replace(/\s+/g, ' ')
       .trim() || 'Transaction';
-    last = { date: d ? d.iso : null, description, amount, isDebit };
+    const referenceNumber = extractReference(line);
+    last = {
+      date: d ? d.iso : null,
+      description,
+      amount,
+      isDebit,
+      balanceAfter,
+      referenceNumber,
+      pageNumber: metadata.pageNumber,
+      engine: metadata.engine,
+      confidence: metadata.confidence,
+      boundingBox: metadata.boundingBox
+    };
     if (amount > 0) out.push(last);
   }
   return out;
@@ -204,6 +261,9 @@ async function pdfToLines(buffer, password, recognizePage) {
   const pdf = await pdfjs.getDocument({ data: buffer, password }).promise;
   if (pdf.numPages > MAX_PDF_PAGES) throw new Error(`PDFs may contain at most ${MAX_PDF_PAGES} pages.`);
   const lines = [];
+  const pages = [];
+  let digitalPages = 0;
+  let scannedPages = 0;
   try {
     for (let p = 1; p <= pdf.numPages; p++) {
       const page = await pdf.getPage(p);
@@ -214,35 +274,125 @@ async function pdfToLines(buffer, password, recognizePage) {
           if (!it.str?.trim()) continue;
           const y = Math.round(it.transform[5] / 3) * 3;
           if (!rows.has(y)) rows.set(y, []);
-          rows.get(y).push({ x: it.transform[4], s: it.str });
+          rows.get(y).push({ x: it.transform[4], y: it.transform[5], s: it.str });
         }
         const pageLines = [...rows.entries()]
           .sort((a, b) => b[0] - a[0])
-          .map(([, items]) => items.sort((a, b) => a.x - b.x).map((i) => i.s).join('  '));
-        if (parseLines(pageLines).length) lines.push(...pageLines);
-        else lines.push(...await recognizePage(page, p, pdf.numPages));
+          .map(([, items]) => {
+            items.sort((a, b) => a.x - b.x);
+            const x = Math.min(...items.map((item) => item.x));
+            const y = Math.max(...items.map((item) => item.y));
+            const maxX = Math.max(...items.map((item) => item.x + String(item.s).length * 6));
+            return {
+              text: items.map((item) => item.s).join('  '),
+              pageNumber: p,
+              engine: 'native',
+              confidence: 1,
+              boundingBox: { x, y, width: Math.max(0, maxX - x), height: 12 }
+            };
+          });
+        const digitalTextLength = pageLines.map((line) => line.text).join('\n').trim().length;
+        if (digitalTextLength >= 40 && parseLines(pageLines).length) {
+          digitalPages++;
+          pages.push({ pageNumber: p, type: 'digital', engine: 'native', confidence: 1, textLength: digitalTextLength });
+          lines.push(...pageLines.map((line) => ({ ...line, pageNumber: p, engine: 'native', confidence: 1 })));
+        } else {
+          scannedPages++;
+          const recognized = await recognizePage(page, p, pdf.numPages);
+          pages.push({ pageNumber: p, type: 'scanned', ...recognized?.pageMetadata });
+          lines.push(...(recognized?.lines || []).map((line) => ({ ...line, pageNumber: p })));
+        }
       } finally { page.cleanup(); }
     }
   } finally { await pdf.destroy(); }
-  return lines;
+  return { lines, pages, documentType: digitalPages && !scannedPages ? 'digital' : scannedPages && !digitalPages ? 'scanned' : 'mixed', digitalPages, scannedPages };
 }
 
 /**
  * Parse a bank / card statement file (CSV, PDF, TXT) entirely on-device.
  * Throws { code: 'PASSWORD' } if a PDF needs a password.
  */
-export async function parseStatement(file, password, options = {}) {
+async function imageToCanvas(image) {
+  const canvas = document.createElement('canvas');
+  let width;
+  let height;
+  if (image instanceof HTMLImageElement) {
+    width = image.naturalWidth;
+    height = image.naturalHeight;
+  } else if (typeof createImageBitmap === 'function') {
+    const bitmap = await createImageBitmap(image);
+    width = bitmap.width;
+    height = bitmap.height;
+    canvas.width = width;
+    canvas.height = height;
+    canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return canvas;
+  } else {
+    const url = URL.createObjectURL(image);
+    const element = new Image();
+    await new Promise((resolve, reject) => { element.onload = resolve; element.onerror = reject; element.src = url; });
+    URL.revokeObjectURL(url);
+    width = element.naturalWidth;
+    height = element.naturalHeight;
+  }
+  canvas.width = width;
+  canvas.height = height;
+  if (image instanceof HTMLImageElement) canvas.getContext('2d').drawImage(image, 0, 0);
+  return canvas;
+}
+
+export async function parseStatementWithMetadata(file, password, options = {}) {
   const name = file.name.toLowerCase();
   if (file.size > MAX_FILE_BYTES) throw new Error('Choose a file at most 15 MB.');
   let worker;
-  const recognize = async (image) => {
+  const engineMetrics = [];
+  const recognize = async (image, pageNumber = null) => {
     options.onOcr?.();
+    const quality = measureImageQuality(typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement ? image : await imageToCanvas(image));
+    let processed = image;
+    if (typeof HTMLCanvasElement !== 'undefined' && image instanceof HTMLCanvasElement) {
+      await preprocessImageWithOpenCv(image);
+      processed = image;
+    } else {
+      processed = await imageToCanvas(image);
+      await preprocessImageWithOpenCv(processed);
+    }
     if (!worker) worker = await createLocalOcrWorker();
-    return (await worker.recognize(image)).data.text.split(/\r?\n/);
+    const started = performance.now();
+    const tesseractRaw = await worker.recognize(processed);
+    const tesseract = normalizeTesseractResult(tesseractRaw, {
+      pageNumber,
+      imageWidth: processed.width,
+      imageHeight: processed.height
+    });
+    tesseract.durationMs = performance.now() - started;
+    let chosen = tesseract;
+
+    engineMetrics.push({
+      engine: 'tesseract',
+      status: 'used',
+      durationMs: tesseract.durationMs,
+      confidence: tesseract.confidence,
+      quality
+    });
+    options.onEngineMetrics?.(engineMetrics);
+    return {
+      lines: chosen.lines,
+      text: chosen.text,
+      engine: chosen.engine,
+      pageMetadata: {
+        type: 'scanned',
+        engine: chosen.engine,
+        confidence: chosen.confidence,
+        quality,
+        textLength: chosen.text.length
+      }
+    };
   };
   try {
     if (name.endsWith('.pdf') || file.type === 'application/pdf') {
-      const lines = await pdfToLines(new Uint8Array(await file.arrayBuffer()), password, async (page, index, total) => {
+      const extraction = await pdfToLines(new Uint8Array(await file.arrayBuffer()), password, async (page, index, total) => {
         options.onProgress?.(`Reading scanned PDF page ${index} of ${total}…`);
         const viewport = page.getViewport({ scale: 2 });
         if (viewport.width * viewport.height > MAX_IMAGE_PIXELS) throw new Error('Each scanned page must be at most 20 megapixels.');
@@ -251,10 +401,19 @@ export async function parseStatement(file, password, options = {}) {
         canvas.height = Math.ceil(viewport.height);
         try {
           await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
-          return await recognize(canvas);
+          return await recognize(canvas, index);
         } finally { canvas.width = 0; canvas.height = 0; }
       });
-      return parseLines(lines);
+      return {
+        transactions: parseLines(extraction.lines),
+        document: {
+          type: extraction.documentType,
+          pages: extraction.pages,
+          digitalPages: extraction.digitalPages,
+          scannedPages: extraction.scannedPages,
+          engineMetrics
+        }
+      };
     }
     if (/\.(jpe?g|png|webp)$/i.test(name) || ['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
       const image = await createImageBitmap(file);
@@ -262,14 +421,23 @@ export async function parseStatement(file, password, options = {}) {
       image.close();
       if (pixels > MAX_IMAGE_PIXELS) throw new Error('Images must be at most 20 megapixels.');
       options.onProgress?.('Reading image on this device…');
-      return parseLines(await recognize(file));
+      const recognized = await recognize(file, 1);
+      return {
+        transactions: parseLines(recognized.lines),
+        document: { type: 'scanned', pages: [{ pageNumber: 1, ...recognized.pageMetadata }], engineMetrics }
+      };
     }
     if (!/\.(csv|txt)$/i.test(name) && !['text/csv', 'text/plain'].includes(file.type)) {
       throw new Error('Choose a PDF, CSV, text file, JPEG, PNG or WebP image.');
     }
     const text = await file.text();
-    if (name.endsWith('.csv') || text.split('\n', 5).some((l) => (l.match(/,/g) || []).length >= 3)) return parseCSV(text);
-    return parseLines(text.split(/\r?\n/));
+    if (name.endsWith('.csv') || text.split('\n', 5).some((l) => (l.match(/,/g) || []).length >= 3)) {
+      return { transactions: parseCSV(text), document: { type: 'digital', pages: [], engineMetrics } };
+    }
+    return {
+      transactions: parseLines(text.split(/\r?\n/).map((textLine) => ({ text: textLine, pageNumber: 1, engine: 'native', confidence: 1 }))),
+      document: { type: 'digital', pages: [{ pageNumber: 1, type: 'digital', engine: 'native', confidence: 1 }], engineMetrics }
+    };
   } catch (e) {
     if (e?.name === 'PasswordException') {
       const err = new Error(password ? 'Wrong password' : 'This PDF is password protected');
@@ -280,6 +448,25 @@ export async function parseStatement(file, password, options = {}) {
   } finally {
     if (worker) await worker.terminate();
   }
+}
+
+export async function parseStatement(file, password, options = {}) {
+  const result = await parseStatementWithMetadata(file, password, options);
+  return result.transactions;
+}
+
+export function reconcileStatementTransactions(transactions) {
+  return transactions.map((transaction, index) => {
+    if (transaction.balanceAfter == null) return transaction;
+    const previous = transactions[index - 1]?.balanceAfter;
+    if (previous == null) return transaction;
+    const expected = previous + (transaction.isDebit ? -transaction.amount : transaction.amount);
+    const actual = Math.abs(Number(transaction.balanceAfter));
+    return {
+      ...transaction,
+      balanceMismatch: Math.abs(actual - expected) > 0.02
+    };
+  });
 }
 
 export const parsePastedText = (text) => parseLines(text.split(/\r?\n/), true);

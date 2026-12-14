@@ -45,7 +45,7 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,mjs,woff2}'],
-        globIgnores: ['ocr/**'],
+        globIgnores: ['ocr/**', '**/opencv-*.js', '**/index.min-*.js'],
         maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
         navigateFallbackDenylist: [/^\/__\//]
       }

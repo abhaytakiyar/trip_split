@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { findDate, parsePastedText, parseStatement } from './statementParser.js';
+import { findDate, parsePastedText, parseStatement, reconcileStatementTransactions } from './statementParser.js';
 import { cleanMerchant } from './classifier.js';
 import { possibleStatementDuplicate } from './statementDuplicates.js';
 
@@ -61,4 +61,16 @@ test('finds possible duplicates within an import and against existing payments',
 test('rejects unsupported and oversized bank documents before parsing', async () => {
   await assert.rejects(parseStatement({ name: 'file.docx', size: 12 }), /Choose a PDF/);
   await assert.rejects(parseStatement({ name: 'file.png', size: 16 * 1024 * 1024 }), /15 MB/);
+});
+
+test('preserves OCR metadata and reconciles running balances', () => {
+  const transactions = [
+    { date: '2026-03-12', amount: 100, isDebit: true, balanceAfter: 900, pageNumber: 2, engine: 'tesseract', confidence: 0.82, referenceNumber: 'UTR123456' },
+    { date: '2026-03-13', amount: 50, isDebit: false, balanceAfter: 950, pageNumber: 2, engine: 'tesseract', confidence: 0.91 }
+  ];
+  const reconciled = reconcileStatementTransactions(transactions);
+  assert.equal(reconciled[0].balanceMismatch, undefined);
+  assert.equal(reconciled[1].balanceMismatch, false);
+  assert.equal(transactions[0].pageNumber, 2);
+  assert.equal(transactions[0].referenceNumber, 'UTR123456');
 });

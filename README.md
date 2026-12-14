@@ -10,6 +10,8 @@ It runs **100% free** on the Firebase Spark plan, so you don't need a credit car
 - Expense amounts, payer contributions and exact splits show digit grouping as you type: Indian grouping for INR and NPR, and three-digit grouping for other supported currencies.
 - A manual expense can have multiple payers; their contributions must add up to the total. For personal expenses, each payer's contribution remains their own.
 - **Statement import** supports text and scanned PDFs (including password-protected PDFs), CSV, text files, JPEG/PNG/WebP images, and pasted bank SMSes. Files are parsed **on the device**, and nothing is uploaded. English OCR can misread or miss transactions: compare the results with the original document before importing. Files are limited to 15 MB, PDFs to 30 pages, and scanned images/pages to 20 megapixels.
+  - The OCR pipeline keeps Tesseract.js as the default engine. Digital PDF text is extracted directly with pdf.js and scanned pages use Tesseract with optional OpenCV preprocessing.
+  - PaddleOCR is included as an optional alternate engine and is loaded only when enabled or requested for uncertain documents. Engine outputs are normalized to page, text, bounding-box and confidence metadata; benchmark results do not replace Tesseract unless they demonstrate a measured improvement.
   - For SMS messages without dates, enter the transaction date before analyzing. Import messages with different missing dates separately.
   - Keeps only the transactions within the trip dates.
   - Classifies each one automatically (food, stay, transport, fuel, drinks, and so on).

@@ -31,6 +31,7 @@ flowchart LR
 - The database adapter selects the Firestore or local demo implementation. Demo accounts and data are local to the browser and do not provide cross-device collaboration.
 - Firestore listeners supply trips, expenses, payments, activity and join requests. Balances and attention indicators are calculated in the client; they are not stored as authoritative balance documents.
 - Expense drafts are separately stored in IndexedDB. Statement parsing and OCR run on the device; selected imported expenses, rather than the original files, are saved.
+- OCR engines emit page number, text, confidence, image dimensions and line bounding boxes. Digital PDF pages use native text extraction; scanned pages use Tesseract by default and may invoke optional PaddleOCR/OpenCV preprocessing for uncertain or low-quality pages.
 
 ## Firestore layout
 

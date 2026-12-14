@@ -8,6 +8,7 @@ import { formatCurrencyInput } from '../lib/currencyInput';
 import { calendarDate } from '../lib/calendar';
 import CurrencyInput from './CurrencyInput';
 import DatePicker from './DatePicker';
+import TimePicker from './TimePicker';
 import { ActionConfirmation, Avatar, Sheet, useToast } from './ui';
 
 export default function ExpenseSheet({ open, onClose, trip, me, uid, expense, preset, canDelete }) {
@@ -199,7 +200,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confi
 
       <div className="grid2">
         <DatePicker label="Date" value={date} onChange={setDate} required />
-        <label className="field"><span>Time</span><input className="input" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
+        <TimePicker label="Time" value={time} onChange={setTime} />
       </div>
 
       {type === 'expense' && (

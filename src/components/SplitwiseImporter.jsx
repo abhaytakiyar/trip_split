@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
-import { FileUp } from 'lucide-react';
+import { Check, FileUp } from 'lucide-react';
 import { addExpensesBulk, uid8 } from '../lib/db';
 import { CATEGORIES } from '../lib/classifier';
 import { money } from '../lib/format';
@@ -27,6 +27,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
   const [autoReady, setAutoReady] = useState({});
   const [scanConflicts, setScanConflicts] = useState({});
   const [scanStatus, setScanStatus] = useState('');
+  const [screenshotMatchedKeys, setScreenshotMatchedKeys] = useState({});
   const [busy, setBusy] = useState(false);
   const importLock = useRef(false);
   const screenshotTexts = useRef([]);
@@ -86,6 +87,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
       setAutoReady({});
       setScanConflicts({});
       setScanStatus('');
+      setScreenshotMatchedKeys({});
       screenshotTexts.current = [];
       setData({ ...parsed, sheetName });
     } catch (error) {
@@ -125,10 +127,10 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
         image.close();
         if (pixels > 20000000) throw new Error('Each screenshot must be at most 20 megapixels.');
       }
-      worker = await createLocalOcrWorker();
       const texts = [];
       for (let i = 0; i < files.length; i++) {
         setScanStatus(`Reading screenshot ${i + 1} of ${files.length}…`);
+        if (!worker) worker = await createLocalOcrWorker();
         const result = await worker.recognize(files[i]);
         texts.push(result.data.text);
       }
@@ -145,7 +147,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
       const eligible = Object.entries(matches).filter(([key]) => applicable[key] || suggested[key]);
       setAutoReady((current) => ({
         ...current,
-        ...Object.fromEntries(eligible.map(([key, match]) => [key, match.clear])),
+        ...Object.fromEntries(eligible.map(([key]) => [key, true])),
         ...Object.fromEntries(conflicts.map((key) => [key, false]))
       }));
       setConfirmed((current) => ({
@@ -153,8 +155,23 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
         ...Object.fromEntries([...keys, ...conflicts].map((key) => [key, false]))
       }));
       setScanConflicts(Object.fromEntries(conflicts.map((key) => [key, true])));
-      const readyCount = eligible.filter(([, match]) => match.clear).length;
-      setScanStatus(`${keys.length} expense(s) filled; ${readyCount} automatically matched. ${conflicts.length} conflicting expense(s) require review. OCR can make mistakes.`);
+      const matchedKeys = Object.fromEntries([
+        ...Object.keys(matches).map((key) => [key, true]),
+        ...conflicts.map((key) => [key, false])
+      ]);
+      setScreenshotMatchedKeys(matchedKeys);
+      setSelected((current) => Object.fromEntries(data.expenses.map((row) => [
+        row.key,
+        !row.error && !possibleDuplicate(row) && Boolean(matchedKeys[row.key])
+      ])));
+      const matchCount = eligible.length;
+      if (conflicts.length) {
+        setScanStatus(`${matchCount} matched · ${conflicts.length} need review`);
+      } else if (matchCount) {
+        setScanStatus(`${matchCount} expenses matched · amounts ready`);
+      } else {
+        setScanStatus('No expenses matched · check the screenshots and export');
+      }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setScanStatus(`Could not read screenshots: ${message}`);
@@ -246,7 +263,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
     }
     return [row.key, {
       amountError,
-      review: !confirmed[row.key] && !autoReady[row.key],
+      review: !amountError && !confirmed[row.key] && !autoReady[row.key],
       duplicate: possibleDuplicate(row) && !allowDuplicate[row.key]
     }];
   }));
@@ -260,45 +277,50 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
     && (expense.date < data.dateRange.startDate || expense.date > data.dateRange.endDate)).length : 0;
   return (
     <div className="stack">
-      <p className="muted small">Splitwise exports balance changes, not original payments or shares. Enter the original amounts or use screenshot matching. OCR can make mistakes.</p>
-      {data.dateRange && <p className="muted small">Splitwise transaction dates (including payments): {data.dateRange.startDate} – {data.dateRange.endDate}.
-        {datesChange && ' Importing will set the trip dates to this range, even if it shortens them.'}</p>}
+      {data.dateRange && <p className="muted small">Export range: {data.dateRange.startDate} – {data.dateRange.endDate}</p>}
       {dateError && <p className="error">{dateError}</p>}
-      {outsideCount > 0 && <p className="error">{outsideCount} existing transaction(s) fall outside the Splitwise date range; they will not be deleted.</p>}
+      {outsideCount > 0 && <p className="muted small">{outsideCount} existing expense(s) are outside this range and will not be deleted.</p>}
       {datesChange && !dateError && (
         <button type="button" className="btn ghost" disabled={busy} onClick={updateDatesOnly}>Update trip dates only</button>
       )}
       {data.sheetName && <p className="muted small">Workbook sheet: {data.sheetName}</p>}
-      {data.paymentsSkipped > 0 && <p className="error">{data.paymentsSkipped} payment(s) skipped. They will not be included in balances.</p>}
-      <p className="muted small">Possible duplicates are unselected. Review existing expenses and include them only if appropriate.</p>
-      <div className="card glass stack" aria-live="polite">
-        <strong>Required before import</strong>
-        {!count && <span>Select at least one expense.</span>}
-        {memberErrors.some(Boolean) && <span>Match each Splitwise member to a different active trip member or an eligible new guest.</span>}
-        {dateError && <span>{dateError}</span>}
-        {pendingCount > 0 && <span>{pendingCount} selected expense(s) need amounts, review, or duplicate confirmation. See the requirements on each expense below.</span>}
-        {count > 0 && !memberErrors.some(Boolean) && !dateError && !pendingCount && <span>All requirements are met for the selected expenses.</span>}
-      </div>
-      <div className="stack">
-        <strong>Fill from Splitwise screenshots</strong>
-        <p className="muted small">Choose screenshots showing who paid the full cost. Clear matches are ready automatically; unclear or multiple-payer expenses need review. OCR can make mistakes. Images stay on this device. Changing who “you” is clears unedited suggestions.</p>
-        <p className="muted small">For automatic matching, use the English Splitwise expense list and show the full expense name, date and year, payer, amount, and your lent or borrowed amount. Add up to 10 JPEG, PNG or WebP images at a time; each must be at most 10 MB and 20 megapixels.</p>
+      {data.paymentsSkipped > 0 && <p className="muted small">{data.paymentsSkipped} payment(s) skipped.</p>}
+      {!count && <p className="muted small">Select one or more expenses to continue.</p>}
+      {count > 0 && (memberErrors.some(Boolean) || dateError || pendingCount > 0) && (
+        <div className="card glass splitwise-status" aria-live="polite">
+          <span>{memberErrors.some(Boolean) ? 'Match all Splitwise members' : pendingCount > 0 ? 'Review highlighted expense amounts' : dateError}</span>
+          {pendingCount > 0 && <small>{pendingCount} expense(s)</small>}
+        </div>
+      )}
+      <details className="splitwise-screenshot-tools">
+        <summary>Optional: fill from screenshots</summary>
+        <div className="stack">
         <label className="field">
           <span>Who is “you” in the screenshots?</span>
-          <small className="muted">Required only when adding screenshots.</small>
-          <select className="input" value={screenshotPerson} disabled={busy} onChange={(event) => {
+          <div className="member-pick splitwise-person-pick" role="radiogroup" aria-label="Who is you in the screenshots">
+            {data.members.map((name, index) => (
+              <button type="button" role="radio" aria-checked={screenshotPerson === String(index)} key={name}
+                className={screenshotPerson === String(index) ? 'on' : ''} disabled={busy}
+                onClick={() => {
             setEntries((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !suggested[key])));
             setSuggested({});
             setAutoReady({});
             setScanConflicts({});
             setScanStatus('');
+            setScreenshotMatchedKeys({});
             screenshotTexts.current = [];
-            setScreenshotPerson(event.target.value);
+            setScreenshotPerson(String(index));
             setConfirmed({});
-          }}>
-            <option value="">Select a Splitwise member</option>
-            {data.members.map((name, index) => <option key={name} value={index}>{name}</option>)}
-          </select>
+            setSelected(Object.fromEntries(data.expenses.map((row) => [
+              row.key,
+              !row.error && !possibleDuplicate(row)
+            ])));
+                }}>
+                <span className="splitwise-person-avatar">{name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase()}</span>
+                <small>{name}</small>
+              </button>
+            ))}
+          </div>
         </label>
         <label className="btn ghost" aria-disabled={busy || screenshotPerson === ''}>
           <FileUp size={18} /> Add screenshots
@@ -306,28 +328,44 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
             disabled={busy || screenshotPerson === ''} onChange={readScreenshots} />
         </label>
         {scanStatus && <p className="muted small" role="status">{scanStatus}</p>}
-      </div>
-      <div className="stack">
-        <strong>Match Splitwise members (required)</strong>
-        <p className="muted small">{canCreateGuests
-          ? 'Missing members can be added as guests when you import. Match yourself to your existing profile if the names differ.'
-          : 'Only owners and admins can add guests. Match existing members or ask an owner or admin to add missing people.'} Each person must match a different trip member.</p>
+        </div>
+      </details>
+      <details className="splitwise-member-tools" open={memberErrors.some(Boolean)}>
+        <summary>Match Splitwise members</summary>
+        <div className="stack">
         {data.members.map((name, i) => (
-          <label className="field" key={name}>
+          <div className="field" key={name}>
             <span>{name}</span>
-            <select className="input" aria-required="true" aria-invalid={Boolean(memberErrors[i])} disabled={busy} value={mapping[i] || ''} onChange={(event) => {
-              setMapping((current) => current.map((id, index) => index === i ? event.target.value : id));
-              setConfirmed({});
-            }}>
-              <option value="">Select trip member</option>
-              {members.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-              {canCreateGuests && name.length <= 40 && <option value={NEW_GUEST}>Create guest: {name}</option>}
-            </select>
+            <div className="splitwise-map-options" role="radiogroup" aria-label={`Match ${name}`}>
+              {members.map((member) => (
+                <button type="button" role="radio" aria-checked={mapping[i] === member.id}
+                  className={`splitwise-map-option ${mapping[i] === member.id ? 'on' : ''}`} key={member.id}
+                  disabled={busy} onClick={() => {
+                    setMapping((current) => current.map((id, index) => index === i ? member.id : id));
+                    setConfirmed({});
+                  }}>
+                  {mapping[i] === member.id && <Check size={14} />}
+                  <span>{member.name}</span>
+                </button>
+              ))}
+              {canCreateGuests && name.length <= 40 && (
+                <button type="button" role="radio" aria-checked={mapping[i] === NEW_GUEST}
+                  className={`splitwise-map-option ${mapping[i] === NEW_GUEST ? 'on' : ''}`}
+                  disabled={busy} onClick={() => {
+                    setMapping((current) => current.map((id, index) => index === i ? NEW_GUEST : id));
+                    setConfirmed({});
+                  }}>
+                  {mapping[i] === NEW_GUEST && <Check size={14} />}
+                  <span>Create guest: {name}</span>
+                </button>
+              )}
+            </div>
             {memberErrors[i] && <small className="error">Required: {memberErrors[i]}</small>}
             {name.length > 40 && <small className="muted">Guest names must be at most 40 characters; match an existing member.</small>}
-          </label>
+          </div>
         ))}
-      </div>
+        </div>
+      </details>
       <div className="splitwise-rows">
         {data.expenses.map((row) => (
           <div className="card glass splitwise-row" key={row.key}>
@@ -338,20 +376,28 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
             </label>
             {row.error && <p className="error">{row.error}</p>}
             {!row.error && possibleDuplicate(row) && <p className="error">Possible duplicate: an identical row is in this file or was previously imported.</p>}
-            {!row.error && scanConflicts[row.key] && <p className="error">Conflicting screenshot details; {confirmed[row.key] ? 'manually reviewed.' : 'review this expense.'}</p>}
-            {rowRequirements[row.key]?.amountError && <p className="error">Required: {rowRequirements[row.key].amountError}</p>}
-            {rowRequirements[row.key]?.review && <p className="error">Required: Review payer and split details, then confirm below.</p>}
-            {rowRequirements[row.key]?.duplicate && <p className="error">Required: Confirm the possible duplicate below.</p>}
+            {!row.error && Object.keys(screenshotMatchedKeys).length > 0 && !screenshotMatchedKeys[row.key] && (
+              <p className="muted small">Not matched in the screenshots — skipped.</p>
+            )}
+            {!row.error && Object.keys(screenshotMatchedKeys).length > 0 && screenshotMatchedKeys[row.key] && (
+              <p className="ok small">Matched in screenshots.</p>
+            )}
+            {!row.error && scanConflicts[row.key] && <p className="muted small">Screenshot details are unclear. Confirm or correct them below.</p>}
+            {rowRequirements[row.key]?.amountError && <p className="error">{rowRequirements[row.key].amountError}</p>}
+            {rowRequirements[row.key]?.review && !rowRequirements[row.key]?.amountError && <p className="muted small">Confirm that the screenshot amounts are correct.</p>}
+            {rowRequirements[row.key]?.duplicate && <p className="muted small">Check the duplicate confirmation before importing.</p>}
             {!row.error && selected[row.key] && (
               <details>
-                <summary>Review payer and split details{autoReady[row.key] ? ' · automatically matched' : confirmed[row.key] ? ' ✓' : suggested[row.key] ? ' · screenshot suggestion' : ''}</summary>
+                <summary>{autoReady[row.key] ? 'Amounts matched from screenshot' : confirmed[row.key] ? 'Amounts reviewed ✓' : 'Review payer and split amounts'}</summary>
                 <div className="stack">
-                  {autoReady[row.key] && <p className="muted small">Ready from screenshot matching. OCR can make mistakes.</p>}
-                  <p className="muted small">Enter both amounts for every person, including 0. Paid minus share must equal the exported change.</p>
+                  {autoReady[row.key] && <p className="muted small">Matched to the screenshot and exported balance.</p>}
+                  {!autoReady[row.key] && <p className="muted small">Enter paid and share amounts for each person. Use 0 where needed.</p>}
                   {data.members.map((name, i) => (
-                    <div className="splitwise-member" key={name}>
-                      <b>{name}</b>
-                      <small className="muted">Exported change: {money(row.net[i] / 100, trip.currency)}</small>
+                    <div className="splitwise-member compact" key={name}>
+                      <div className="splitwise-member-head">
+                        <b>{name}</b>
+                        <small className="muted">{money(row.net[i] / 100, trip.currency)} balance change</small>
+                      </div>
                       <div className="grid2">
                         <label className="field"><span>Paid (required)</span><input className="input" type="number" min="0" step="0.01" aria-required="true" disabled={busy}
                           aria-label={`${row.title}: ${name} paid`} value={entries[row.key]?.[i]?.paid ?? ''}
@@ -372,8 +418,11 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
                   </label>
                   {possibleDuplicate(row) && <label className="splitwise-select"><input type="checkbox" disabled={busy} checked={Boolean(allowDuplicate[row.key])}
                     onChange={(event) => setAllowDuplicate((current) => ({ ...current, [row.key]: event.target.checked }))} /> Import despite the possible duplicate</label>}
-                  <label className="splitwise-select"><input type="checkbox" disabled={busy} checked={Boolean(confirmed[row.key])}
-                    onChange={(event) => setConfirmed((current) => ({ ...current, [row.key]: event.target.checked }))} /> I checked the original payer and split amounts</label>
+                  {autoReady[row.key]
+                    ? <p className="ok small">Verified automatically; no extra confirmation is needed.</p>
+                    : <label className="splitwise-select"><input type="checkbox" disabled={busy || Boolean(rowRequirements[row.key]?.amountError)}
+                      checked={Boolean(confirmed[row.key])}
+                      onChange={(event) => setConfirmed((current) => ({ ...current, [row.key]: event.target.checked }))} /> I checked the original payer and split amounts</label>}
                 </div>
               </details>
             )}

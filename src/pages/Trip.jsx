@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft, Plus, FileUp, ListOrdered, Scale, PieChart, Users, Search, Flag, Share2, Copy,
-  Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound
+  Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound, Check
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { watchTrip, watchExpenses, watchPayments, recordPayment, reviewPayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, watchJoinRequests, reviewJoinRequest, uid8 } from '../lib/db';
@@ -727,12 +727,23 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
           confirmLabel="Reassign transactions" busy={busyMember} destructive={false} onConfirm={confirmGuestTransfer} onCancel={() => setConfirmTransfer(false)} />
           : <div className="stack">
             <p className="muted small">Move up to 450 active transactions from this guest to an existing active member. The guest will remain in the trip.</p>
-            <label className="field"><span>Move {transferGuest?.name || 'guest'} to</span>
-              <select className="input" value={transferTargetId} onChange={(event) => setTransferTargetId(event.target.value)}>
-                <option value="">Choose a member</option>
-                {transferTargets.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-              </select>
-            </label>
+            <div className="field">
+              <span>Move {transferGuest?.name || 'guest'} to</span>
+              <div className="transfer-member-list" role="radiogroup" aria-label="Choose member">
+                {transferTargets.map((member) => {
+                  const selected = transferTargetId === member.id;
+                  return (
+                    <button type="button" role="radio" aria-checked={selected}
+                      key={member.id} className={`transfer-member-row ${selected ? 'on' : ''}`}
+                      onClick={() => { haptic(5); setTransferTargetId(member.id); }}>
+                      <span className="transfer-radio" aria-hidden="true">{selected && <Check size={14} />}</span>
+                      <Avatar member={member} size={36} />
+                      <span className="transfer-member-name">{member.name}{member.uid === user.uid ? ' (you)' : ''}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
             <button type="button" className="btn primary block" disabled={!transferGuest || !transferTarget || !canManage || readOnly} onClick={() => setConfirmTransfer(true)}>Continue</button>
           </div>}
       </Sheet>
