@@ -72,11 +72,22 @@ export function screenshotSuggestions(texts, data, youIndex) {
       if (!day || !paid || payer < 0) continue;
       const monthNumber = MONTHS[month[1].slice(0, 3).toLowerCase()];
       const dayNumber = day[1].padStart(2, '0');
-      const rows = data.expenses.filter((row) => !row.error
+      let rows = data.expenses.filter((row) => !row.error
         && row.date.slice(5) === `${monthNumber}-${dayNumber}`
         && (!year || row.date.slice(0, 4) === year)
         && titleMatches(lines[i], row.title)
         && paidAmountMatches(paid[1], row.amount));
+      let fallbackMatch = false;
+      if (!rows.length) {
+        const sameDateAndAmount = data.expenses.filter((row) => !row.error
+          && row.date.slice(5) === `${monthNumber}-${dayNumber}`
+          && (!year || row.date.slice(0, 4) === year)
+          && paidAmountMatches(paid[1], row.amount));
+        if (sameDateAndAmount.length === 1) {
+          rows = sameDateAndAmount;
+          fallbackMatch = true;
+        }
+      }
       if (rows.length !== 1) continue;
       const row = rows[0];
       const existing = candidates.get(row.key);
@@ -103,7 +114,7 @@ export function screenshotSuggestions(texts, data, youIndex) {
           continue;
         }
         const uncertainPayer = /\bvou$/.test(normalized(paidLine.split(/\bpaid\b/i)[0]));
-        const clear = Boolean(year) && !uncertainPayer && completeTitleMatches(lines[i], row.title)
+        const clear = !fallbackMatch && Boolean(year) && !uncertainPayer && completeTitleMatches(lines[i], row.title)
           && directionMatches
           && paidAmountMatches(balanceToken, Math.abs(net));
         candidates.set(row.key, {

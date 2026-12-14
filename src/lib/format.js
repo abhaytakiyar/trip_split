@@ -60,7 +60,14 @@ export function prettyTime(hhmm) {
   return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
 }
 
-export const haptic = (ms = 10) => { try { navigator.vibrate?.(ms); } catch { /* iOS has no vibrate */ } };
+export const haptic = (pattern = 10) => {
+  try {
+    if (!navigator.vibrate || document.visibilityState !== 'visible') return false;
+    return navigator.vibrate(pattern);
+  } catch {
+    return false;
+  }
+};
 
 export function serializeCSV(rows) {
   const esc = (value) => {

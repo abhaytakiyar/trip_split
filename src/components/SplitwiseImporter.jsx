@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { Check, FileUp } from 'lucide-react';
 import { addExpensesBulk, uid8 } from '../lib/db';
 import { CATEGORIES } from '../lib/classifier';
-import { money } from '../lib/format';
+import { haptic, money } from '../lib/format';
 import { canManageTrip, tripRole } from '../lib/permissions';
 import { buildSplitwiseExpense, NEW_GUEST, parseSplitwiseCSV, parseSplitwiseRows, resolveSplitwiseMembers } from '../lib/splitwiseImport';
 import { screenshotSuggestions } from '../lib/splitwiseScreenshots';
@@ -96,6 +96,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
   };
 
   const setAmount = (rowKey, memberIndex, field, value) => {
+    haptic(5);
     setEntries((current) => ({
       ...current,
       [rowKey]: {
@@ -109,6 +110,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
   };
 
   const readScreenshots = async (event) => {
+    haptic(5);
     const files = Array.from(event.target.files);
     event.target.value = '';
     if (!files.length) return;
@@ -167,10 +169,13 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
       const matchCount = eligible.length;
       if (conflicts.length) {
         setScanStatus(`${matchCount} matched · ${conflicts.length} need review`);
+        haptic([10, 40, 10]);
       } else if (matchCount) {
         setScanStatus(`${matchCount} expenses matched · amounts ready`);
+        haptic(20);
       } else {
         setScanStatus('No expenses matched · check the screenshots and export');
+        haptic([20, 40, 20]);
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -208,6 +213,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
     onImportingChange(true);
     try {
       await addExpensesBulk(trip.id, list, resolved.guests, { splitwiseDateRange: data.dateRange });
+      haptic(20);
       toast(`Imported ${list.length} Splitwise expenses`);
       onClose('saved');
     } catch (error) {
@@ -302,6 +308,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
               <button type="button" role="radio" aria-checked={screenshotPerson === String(index)} key={name}
                 className={screenshotPerson === String(index) ? 'on' : ''} disabled={busy}
                 onClick={() => {
+            haptic(5);
             setEntries((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !suggested[key])));
             setSuggested({});
             setAutoReady({});
@@ -341,6 +348,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
                 <button type="button" role="radio" aria-checked={mapping[i] === member.id}
                   className={`splitwise-map-option ${mapping[i] === member.id ? 'on' : ''}`} key={member.id}
                   disabled={busy} onClick={() => {
+                    haptic(5);
                     setMapping((current) => current.map((id, index) => index === i ? member.id : id));
                     setConfirmed({});
                   }}>
@@ -352,6 +360,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
                 <button type="button" role="radio" aria-checked={mapping[i] === NEW_GUEST}
                   className={`splitwise-map-option ${mapping[i] === NEW_GUEST ? 'on' : ''}`}
                   disabled={busy} onClick={() => {
+                    haptic(5);
                     setMapping((current) => current.map((id, index) => index === i ? NEW_GUEST : id));
                     setConfirmed({});
                   }}>
@@ -371,7 +380,10 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
           <div className="card glass splitwise-row" key={row.key}>
             <label className="splitwise-select">
               <input type="checkbox" checked={Boolean(selected[row.key])} disabled={Boolean(row.error) || busy}
-                onChange={(event) => setSelected((current) => ({ ...current, [row.key]: event.target.checked }))} />
+                onChange={(event) => {
+                  haptic(5);
+                  setSelected((current) => ({ ...current, [row.key]: event.target.checked }));
+                }} />
               <span><b>{row.title || 'Invalid expense'}</b><br /><small className="muted">{row.date || 'Invalid date'} · {row.amount > 0 ? money(row.amount / 100, trip.currency) : 'Invalid amount'}</small></span>
             </label>
             {row.error && <p className="error">{row.error}</p>}

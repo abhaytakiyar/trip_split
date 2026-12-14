@@ -64,3 +64,13 @@ test('matches OCR misread of you and missing letter-number spacing without auto-
   const duplicate = { ...trip, expenses: [trip.expenses[0], { ...trip.expenses[0], key: 1 }] };
   assert.deepEqual(screenshotSuggestions([text], duplicate, 1), { matches: {}, conflicts: [] });
 });
+
+test('uses a unique date, payer and amount fallback for OCR title misreads', () => {
+  const text = 'September 2024\nSept G@rbled M1sread you lent\n22 Sam J. paid 45.00 22.50';
+  const result = screenshotSuggestions([text], data, 1);
+  assert.equal(result.matches[0].clear, false);
+  assert.deepEqual(result.matches[0].entries, {
+    0: { paid: '0.00', owed: '22.50' },
+    1: { paid: '45.00', owed: '22.50' }
+  });
+});

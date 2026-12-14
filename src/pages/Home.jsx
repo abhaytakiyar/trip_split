@@ -127,7 +127,7 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
     timer.current = setTimeout(() => {
       if (!press.current) return;
       suppressClick.current = true;
-      haptic(5);
+      haptic([12, 35, 12]);
       onActions(trip.id, actionButton.current, press.current.type === 'touch');
     }, 600);
   };
@@ -152,6 +152,7 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   return (
     <div className={`trip-card ${trip.cover ? 'has-cover' : ''}`} style={{ height: TRIP_CARD_HEIGHT, background: tripBg(trip, { lightCoverOverlay: true }), animationDelay: `${index * 60}ms` }}>
       <Link to={`/trip/${trip.id}`} className="trip-card-link"
+        onContextMenu={(event) => event.preventDefault()}
         onPointerDown={startPress} onPointerMove={movePress} onPointerUp={endPress} onPointerCancel={endPress}
         onClick={(event) => {
           if (suppressClick.current && event.detail !== 0) {

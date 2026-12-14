@@ -1,6 +1,16 @@
 // Add new releases at the beginning, keeping earlier releases unchanged.
 export const RELEASE_NOTES = [
   {
+    version: '1.3.0',
+    changes: [
+      'Splitwise imports now match screenshot transactions to export rows and skip unmatched transactions clearly.',
+      'OCR title misreads can use a unique date, payer and amount fallback for manual review.',
+      'Improved the Splitwise review screen with compact member controls and clearer duplicate and amount checks.',
+      'Added a custom date and time picker with cleaner mobile dialogs.',
+      'Added Android haptic feedback for long press, selections and successful actions.'
+    ]
+  },
+  {
     version: '1.2.0',
     changes: [
       'See pending requests, payments, expense sync issues, flagged expenses and unsettled balances on the dashboard.',
