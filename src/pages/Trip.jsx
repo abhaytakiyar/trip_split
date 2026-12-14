@@ -524,6 +524,7 @@ function Insights({ trip, spends, bal, byId, total, me }) {
 /* ---------------------------------- Crew ---------------------------------- */
 function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly }) {
   const [newName, setNewName] = useState('');
+  const [crewSearch, setCrewSearch] = useState('');
   const [busyMember, setBusyMember] = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState(null);
   const [pendingMemberAction, setPendingMemberAction] = useState(null);
@@ -660,7 +661,10 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
       </div>}
 
       {!demo && canManage && !readOnly && <div className="card glass stack">
-        <h3>Join requests</h3>
+        <div className="notification-heading">
+          <h3>Join requests</h3>
+          {requests.length > 0 && <span className="count-badge">{requests.length} pending</span>}
+        </div>
         <small className="muted">Names can be impersonated. Verify the requester before approving.</small>
         {requestError && <p className="error">{requestError}</p>}
         {!requestError && requests.length === 0 && <small className="muted">No pending requests.</small>}
@@ -690,7 +694,13 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
       <div className="card glass stack travellers-card">
         <h3>Travellers ({trip.members.length})</h3>
         <small className="muted">{demo ? 'Your demo profile is shared across active trips.' : 'Profile details are visible to trip members.'}</small>
-        {trip.members.map((m) => (
+        {trip.members.length > 6 && (
+          <label className="input-icon crew-search">
+            <Search size={16} />
+            <input className="input" value={crewSearch} onChange={(event) => setCrewSearch(event.target.value)} placeholder="Search travellers" />
+          </label>
+        )}
+        {trip.members.filter((member) => member.name.toLowerCase().includes(crewSearch.trim().toLowerCase())).map((m) => (
           <div key={m.id} className="member-row">
             <div className="member-tap">
               <Avatar member={m} size={42} />
@@ -701,15 +711,15 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
             </div>
             {m.uid === user.uid && <button type="button" ref={profileTrigger} className="icon-btn"
               onClick={() => setEditProfile(true)} aria-label="View your profile" aria-haspopup="dialog"><UserRound size={16} /></button>}
-            {canManage && !m.uid && <>
-              <button type="button" className="icon-btn" disabled={busyMember || !transferTargets.length}
+            {canManage && !m.uid && <div className="member-actions">
+              <button type="button" className="member-action" disabled={busyMember || !transferTargets.length}
                 onClick={(event) => { transferTrigger.current = event.currentTarget; setTransferGuestId(m.id); }}
-                aria-label={`Reassign transactions for ${m.name}`} aria-haspopup="dialog"><Share2 size={16} /></button>
-              <button type="button" className="icon-btn" disabled={busyMember} onClick={(event) => requestRemovePlaceholder(m, event.currentTarget)} aria-label={`Remove ${m.name}`}><X size={16} /></button>
-            </>}
+                aria-label={`Reassign transactions for ${m.name}`} aria-haspopup="dialog"><Share2 size={16} /><span>Reassign</span></button>
+              <button type="button" className="member-action danger" disabled={busyMember} onClick={(event) => requestRemovePlaceholder(m, event.currentTarget)} aria-label={`Remove ${m.name}`}><X size={16} /><span>Remove</span></button>
+            </div>}
             {m.uid && m.uid !== user.uid && (role === 'owner' ? tripRole(trip, m.uid) : role === 'admin' && tripRole(trip, m.uid) === 'member') &&
-              <button type="button" className="icon-btn" disabled={busyMember} onClick={(event) => { memberActionTrigger.current = event.currentTarget; setSelectedMemberId(m.id); }}
-                aria-label={`Actions for ${m.name}`} aria-haspopup="dialog"><MoreHorizontal size={20} /></button>}
+              <button type="button" className="member-action" disabled={busyMember} onClick={(event) => { memberActionTrigger.current = event.currentTarget; setSelectedMemberId(m.id); }}
+                aria-label={`Manage ${m.name}`} aria-haspopup="dialog"><MoreHorizontal size={16} /><span>Manage</span></button>}
           </div>
         ))}
         {canManage && <form className="row gap" onSubmit={addMember}>

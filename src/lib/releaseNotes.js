@@ -1,6 +1,16 @@
 // Add new releases at the beginning, keeping earlier releases unchanged.
 export const RELEASE_NOTES = [
   {
+    version: '1.4.0',
+    changes: [
+      'Split expense entry into Details and Payer & Split steps with a clearer equal-split summary.',
+      'Grouped notifications into action-required, balance and recent-activity sections.',
+      'Added Mark all read and compact grouped notification cards.',
+      'Added crew search for larger trips and clearer Reassign, Remove and Manage actions.',
+      'Expanded the UI catalogue with Splitwise and expense Payer & Split screen captures.'
+    ]
+  },
+  {
     version: '1.3.0',
     changes: [
       'Splitwise imports now match screenshot transactions to export rows and skip unmatched transactions clearly.',

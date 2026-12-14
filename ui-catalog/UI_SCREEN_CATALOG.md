@@ -37,6 +37,10 @@ Use this catalogue when requesting UI changes. Refer to a screen ID or screensho
 | 30 | Profile view | Home → View profile | [ProfileSheet.jsx](../src/components/ProfileSheet.jsx) | [profile view](screenshots/30-profile-view.png) |
 | 31 | Profile edit | Profile → Edit profile | [ProfileSheet.jsx](../src/components/ProfileSheet.jsx) | [profile edit](screenshots/31-profile-edit.png) |
 | 32 | Release notes | Header → version/release notes | [ui.jsx](../src/components/ui.jsx), [ReleaseNotice.jsx](../src/components/ReleaseNotice.jsx) | [release notes](screenshots/32-release-notes.png) |
+| 33 | Add expense — Details | Expense sheet step 1 | [ExpenseSheet.jsx](../src/components/ExpenseSheet.jsx) | [expense details](screenshots/33-add-expense-details-filled.png) |
+| 34 | Add expense — Payer & Split | Expense sheet step 2 | [ExpenseSheet.jsx](../src/components/ExpenseSheet.jsx) | [payer and split](screenshots/34-add-expense-payer-split.png) |
+| 35 | Notifications — grouped | Header → Notifications | [Home.jsx](../src/pages/Home.jsx) | [grouped notifications](screenshots/35-notifications-grouped.png) |
+| 36 | Crew — member actions | Trip → Crew | [Trip.jsx](../src/pages/Trip.jsx) | [crew actions](screenshots/36-crew-actions-search.png) |
 
 ## Other implemented states
 

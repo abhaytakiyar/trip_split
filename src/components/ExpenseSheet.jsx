@@ -48,6 +48,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confi
     : Object.fromEntries(allIds.map((id) => [id, '1'])));
   const [personal, setPersonal] = useState(Boolean(init.personal));
   const [busy, setBusy] = useState(false);
+  const [step, setStep] = useState(1);
 
   const amt = Number(amount) || 0;
   const exactSum = useMemo(() => Object.values(splits).reduce((a, v) => a + (Number(v) || 0), 0), [splits]);
@@ -75,8 +76,15 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confi
     }
   };
 
+  const continueToSplit = () => {
+    if (!amt) return toast('Enter an amount', 'err');
+    if (!calendarDate(date)) return toast('Choose a valid expense date', 'err');
+    haptic(5);
+    window.setTimeout(() => setStep(2), 300);
+  };
+
   const save = async (e) => {
-    e.preventDefault();
+    e?.preventDefault();
     if (!amt) return toast('Enter an amount', 'err');
     if (!calendarDate(date)) return toast('Choose a valid expense date', 'err');
     let data;
@@ -132,7 +140,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confi
   );
 
   return (
-    <form onSubmit={save} className="stack">
+    <div className="stack">
       {expense?.flagged && (
         <div className="flag-banner"><Flag size={16} /> Looks personal: {expense.flagReasons?.join(', ')}
           <button type="button" className="link" onClick={async () => {
@@ -151,112 +159,147 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confi
       </div>
 
       {type === 'settlement' ? (
-        <div className="settle-pick">
-          <MemberPick label="From" members={members} value={paidBy} onChange={setPaidBy} />
-          <div className="arrow">→</div>
-          <MemberPick label="To" members={members} value={to} onChange={setTo} />
-        </div>
+        <form onSubmit={save} className="stack">
+          <div className="settle-pick">
+            <MemberPick label="From" members={members} value={paidBy} onChange={setPaidBy} />
+            <div className="arrow">→</div>
+            <MemberPick label="To" members={members} value={to} onChange={setTo} />
+          </div>
+          <div className="grid2">
+            <DatePicker label="Date" value={date} onChange={setDate} required />
+            <TimePicker label="Time" value={time} onChange={setTime} />
+          </div>
+          <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+          <div className="expense-actions">
+            {expense && canDelete && <button type="button" className="btn danger" aria-label="Delete expense" disabled={busy} onClick={() => setConfirmingDelete(true)}><Trash2 size={18} /></button>}
+            <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+          </div>
+        </form>
       ) : (
         <>
-          <input className="input" placeholder="What was it? (e.g. Dinner at Thalassa)" value={title} onChange={(e) => onTitle(e.target.value)} maxLength={80} />
-          <div className="cat-grid">
-            {Object.entries(CATEGORIES).map(([k, c]) => (
-              <button type="button" key={k} className={`cat ${category === k ? 'on' : ''}`} style={{ '--c': c.color }}
-                onClick={() => { setCategory(k); setCatTouched(true); }}>
-                <span>{c.emoji}</span><small>{c.label.split(' ')[0]}</small>
+          <div className="expense-stepper" aria-label="Expense form progress">
+            {[['Details', 1], ['Payer & split', 2]].map(([label, index]) => (
+              <button type="button" key={label} className={step === index ? 'on' : ''} aria-current={step === index ? 'step' : undefined}
+                onClick={() => index === 1 ? setStep(1) : continueToSplit()}>
+                <span>{index}</span><small>{label}</small>
               </button>
             ))}
           </div>
-          <div className="field">
-            <div className="row between">
-              <span>Paid by</span>
-              <div className="seg">
-                <button type="button" className={!multiplePayers ? 'on' : ''} onClick={() => setMultiplePayers(false)}>One person</button>
-                <button type="button" className={multiplePayers ? 'on' : ''} onClick={() => {
-                  if (!Object.keys(payerAmounts).length) setPayerAmounts({ [paidBy]: amount });
-                  setMultiplePayers(true);
-                }}>Multiple</button>
+
+          {step === 1 ? (
+            <>
+              <input className="input" placeholder="What was it? (e.g. Dinner at Thalassa)" value={title} onChange={(e) => onTitle(e.target.value)} maxLength={80} />
+              <div className="cat-grid">
+                {Object.entries(CATEGORIES).map(([k, c]) => (
+                  <button type="button" key={k} className={`cat ${category === k ? 'on' : ''}`} style={{ '--c': c.color }}
+                    onClick={() => { setCategory(k); setCatTouched(true); }}>
+                    <span>{c.emoji}</span><small>{c.label.split(' ')[0]}</small>
+                  </button>
+                ))}
               </div>
-            </div>
-            {multiplePayers ? (
-              <>
-                <p className="muted small">Enter how much each person paid. The amounts must add up to the total.</p>
-                <div className="split-list">
-                  {members.map((m) => (
-                    <label className="split-row on" key={m.id}>
-                      <span className="split-who"><Avatar member={m} size={28} /> {m.name}{m.id === me?.id && ' (you)'}</span>
-                      <CurrencyInput className="input mini" currency={trip.currency}
-                        aria-label={`Amount paid by ${m.name}`} value={payerAmounts[m.id] || ''}
-                        onChange={(value) => setPayerAmounts((current) => ({ ...current, [m.id]: value }))} />
-                    </label>
-                  ))}
+              <div className="grid2">
+                <DatePicker label="Date" value={date} onChange={setDate} required />
+                <TimePicker label="Time" value={time} onChange={setTime} />
+              </div>
+              <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+            </>
+          ) : (
+            <>
+              {!personal && (
+                <div className="expense-split-summary" aria-live="polite">
+                  <strong>{splitType === 'equal'
+                    ? `Split equally among ${selected.length || 0} ${selected.length === 1 ? 'person' : 'people'}`
+                    : splitType === 'exact'
+                      ? `${money(exactSum, trip.currency)} entered of ${money(amt, trip.currency)}`
+                      : `Weighted split across ${selected.length || 0} ${selected.length === 1 ? 'person' : 'people'}`}</strong>
+                  {splitType === 'equal' && selected.length > 0 && <small>{money(perHead, trip.currency)} per person</small>}
                 </div>
-                <p className="muted small">{money(payerSum, trip.currency)} of {money(amt, trip.currency)} paid</p>
-              </>
-            ) : <MemberPick label="Choose one person" members={members} value={paidBy} onChange={setPaidBy} />}
+              )}
+              <div className="field">
+                <div className="row between">
+                  <span>Paid by</span>
+                  <div className="seg">
+                    <button type="button" className={!multiplePayers ? 'on' : ''} onClick={() => setMultiplePayers(false)}>One person</button>
+                    <button type="button" className={multiplePayers ? 'on' : ''} onClick={() => {
+                      if (!Object.keys(payerAmounts).length) setPayerAmounts({ [paidBy]: amount });
+                      setMultiplePayers(true);
+                    }}>Multiple</button>
+                  </div>
+                </div>
+                {multiplePayers ? (
+                  <>
+                    <p className="muted small">Enter how much each person paid. The amounts must add up to the total.</p>
+                    <div className="split-list">
+                      {members.map((m) => (
+                        <label className="split-row on" key={m.id}>
+                          <span className="split-who"><Avatar member={m} size={28} /> {m.name}{m.id === me?.id && ' (you)'}</span>
+                          <CurrencyInput className="input mini" currency={trip.currency}
+                            aria-label={`Amount paid by ${m.name}`} value={payerAmounts[m.id] || ''}
+                            onChange={(value) => setPayerAmounts((current) => ({ ...current, [m.id]: value }))} />
+                        </label>
+                      ))}
+                    </div>
+                    <p className="muted small">{money(payerSum, trip.currency)} of {money(amt, trip.currency)} paid</p>
+                  </>
+                ) : <MemberPick label="Choose one person" members={members} value={paidBy} onChange={setPaidBy} />}
+              </div>
+
+              {!personal && (
+                <div className="field">
+                  <div className="row between">
+                    <span>Split</span>
+                    <div className="seg">
+                      {['equal', 'exact', 'shares'].map((t) => (
+                        <button type="button" key={t} className={splitType === t ? 'on' : ''} onClick={() => switchSplit(t)}>{t}</button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="split-list">
+                    {members.map((m) => {
+                      const on = Number(splits[m.id]) > 0;
+                      return (
+                        <div key={m.id} className={`split-row ${on ? 'on' : ''}`}>
+                          <button type="button" className="split-who" onClick={() => toggle(m.id)}>
+                            <span className="check">{on && <Check size={14} />}</span>
+                            <Avatar member={m} size={28} /> {m.name}{m.id === me?.id && ' (you)'}
+                          </button>
+                          {splitType === 'equal' && on && <span className="muted small">{money(perHead, trip.currency)}</span>}
+                          {splitType === 'exact' && (
+                            <CurrencyInput className="input mini" currency={trip.currency} aria-label={`Share for ${m.name}`}
+                              value={splits[m.id]} onChange={(value) => setSplits({ ...splits, [m.id]: value })} />
+                          )}
+                          {splitType === 'shares' && (
+                            <input className="input mini" type="number" inputMode="numeric" min="0" step="1"
+                              aria-label={`Shares for ${m.name}`} value={splits[m.id]} onChange={(e) => setSplits({ ...splits, [m.id]: e.target.value })} />
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {splitType === 'exact' && (
+                    <p className={`small ${exactMatches ? 'ok' : 'error'}`}>
+                      {money(exactSum, trip.currency)} of {money(amt, trip.currency)} · {money(amt - exactSum, trip.currency)} left
+                    </p>
+                  )}
+                </div>
+              )}
+              <label className="toggle-row expense-personal-toggle">
+                <input type="checkbox" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />
+                <span className="switch" /> Personal (not split, just tracked)
+              </label>
+            </>
+          )}
+
+          <div className="expense-actions">
+            {step === 2 && <button type="button" className="btn ghost" disabled={busy} onClick={() => setStep(1)}>Previous</button>}
+            {expense && canDelete && <button type="button" className="btn danger" aria-label="Delete expense" disabled={busy} onClick={() => setConfirmingDelete(true)}><Trash2 size={18} /></button>}
+            {step === 1
+              ? <button type="button" className="btn primary block" disabled={busy} onClick={continueToSplit}>Continue</button>
+              : <button type="button" className="btn primary block" disabled={busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>}
           </div>
         </>
       )}
-
-      <div className="grid2">
-        <DatePicker label="Date" value={date} onChange={setDate} required />
-        <TimePicker label="Time" value={time} onChange={setTime} />
-      </div>
-
-      {type === 'expense' && (
-        <>
-          <label className="toggle-row">
-            <input type="checkbox" checked={personal} onChange={(e) => setPersonal(e.target.checked)} />
-            <span className="switch" /> Personal (not split, just tracked)
-          </label>
-          {!personal && (
-            <div className="field">
-              <div className="row between">
-                <span>Split</span>
-                <div className="seg">
-                  {['equal', 'exact', 'shares'].map((t) => (
-                    <button type="button" key={t} className={splitType === t ? 'on' : ''} onClick={() => switchSplit(t)}>{t}</button>
-                  ))}
-                </div>
-              </div>
-              <div className="split-list">
-                {members.map((m) => {
-                  const on = Number(splits[m.id]) > 0;
-                  return (
-                    <div key={m.id} className={`split-row ${on ? 'on' : ''}`}>
-                      <button type="button" className="split-who" onClick={() => toggle(m.id)}>
-                        <span className="check">{on && <Check size={14} />}</span>
-                        <Avatar member={m} size={28} /> {m.name}{m.id === me?.id && ' (you)'}
-                      </button>
-                      {splitType === 'equal' && on && <span className="muted small">{money(perHead, trip.currency)}</span>}
-                      {splitType === 'exact' && (
-                        <CurrencyInput className="input mini" currency={trip.currency} aria-label={`Share for ${m.name}`}
-                          value={splits[m.id]} onChange={(value) => setSplits({ ...splits, [m.id]: value })} />
-                      )}
-                      {splitType === 'shares' && (
-                        <input className="input mini" type="number" inputMode="numeric" min="0" step="1"
-                          aria-label={`Shares for ${m.name}`} value={splits[m.id]} onChange={(e) => setSplits({ ...splits, [m.id]: e.target.value })} />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              {splitType === 'exact' && (
-                <p className={`small ${exactMatches ? 'ok' : 'error'}`}>
-                  {money(exactSum, trip.currency)} of {money(amt, trip.currency)} · {money(amt - exactSum, trip.currency)} left
-                </p>
-              )}
-            </div>
-          )}
-        </>
-      )}
-
-      <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
-      <div className="row gap">
-        {expense && canDelete && <button type="button" className="btn danger" aria-label="Delete expense" disabled={busy} onClick={() => setConfirmingDelete(true)}><Trash2 size={18} /></button>}
-        <button className="btn primary block" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-      </div>
-    </form>
+    </div>
   );
 }
 

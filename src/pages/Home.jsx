@@ -307,6 +307,20 @@ export default function Home() {
       return false;
     }
   };
+  const actionBadges = activeTrips.flatMap((trip) => (summaries[trip.id]?.badges || [])
+    .filter((badge) => !badge.balanceKey)
+    .map((badge) => ({ trip, badge })));
+  const balanceBadges = activeTrips.flatMap((trip) => (summaries[trip.id]?.badges || [])
+    .filter((badge) => badge.balanceKey)
+    .map((badge) => ({ trip, badge })));
+  const markAllNotifications = () => {
+    markRead(unread);
+    activeTrips.forEach((trip) => {
+      const badge = balanceBadges.find((item) => item.trip.id === trip.id)?.badge;
+      if (badge?.balanceKey) markBalanceRead(trip.id, badge.balanceKey);
+    });
+    haptic(10);
+  };
 
   return (
     <div className="page home">
@@ -354,20 +368,37 @@ export default function Home() {
 
       <Sheet open={sheet === 'notifications'} onClose={() => { setSheet(null); bellTrigger.current?.focus(); }} title="Notifications" tall autoFocusClose>
         <div className="notifications">
-          <h4>Needs attention</h4>
+          <div className="notification-heading">
+            <h4>Action required</h4>
+            {(unread.length > 0 || balanceBadges.length > 0) && (
+              <button className="link small" onClick={markAllNotifications}>Mark all read</button>
+            )}
+          </div>
           {balanceReadError && <p className="notification-error" role="alert">{balanceReadError}</p>}
           {trips === null && <p className="muted small">Loading trips…</p>}
           {trips !== null && activeTrips.every((trip) => summaries[trip.id] && !summaries[trip.id].badges.length && !summaries[trip.id].errors.length && !summaries[trip.id].loading) && <p className="muted small">Nothing to review right now.</p>}
+          {actionBadges.map(({ trip, badge }) => (
+            <Link className="notification-item" key={`${trip.id}:${badge.label}`} to={`/trip/${trip.id}`}>
+              <strong>{badge.label}</strong><span>{trip.name}</span>
+            </Link>
+          ))}
+          {trips !== null && balanceBadges.length > 0 && (
+            <>
+              <h4>Balance updates</h4>
+              {balanceBadges.map(({ trip, badge }) => (
+                <Link className="notification-item" key={`${trip.id}:${badge.label}`} to={`/trip/${trip.id}`}
+                  onClick={(event) => { if (!markBalanceRead(trip.id, badge.balanceKey)) event.preventDefault(); }}>
+                  <strong>{badge.label}</strong><span>{trip.name}</span>
+                </Link>
+              ))}
+            </>
+          )}
           {activeTrips.map((trip) => {
             const summary = summaries[trip.id];
             return <div key={trip.id}>
               {!summary && <p className="muted small">Checking {trip.name}…</p>}
               {summary?.loading && <p className="muted small">Checking {trip.name}…</p>}
               {summary?.errors.map((error) => <p className="notification-error" key={error.label}>{trip.name}: {error.label} — {error.detail}</p>)}
-              {summary?.badges.map((badge) => <Link className="notification-item" key={badge.label} to={`/trip/${trip.id}`}
-                onClick={(event) => { if (badge.balanceKey && !markBalanceRead(trip.id, badge.balanceKey)) event.preventDefault(); }}>
-                <strong>{badge.label}</strong><span>{trip.name}</span>
-              </Link>)}
             </div>;
           })}
           <div className="notification-heading"><h4>Recent activity</h4>{unread.length > 0 && <button className="link small" onClick={() => markRead(unread)}>Mark all read</button>}</div>
