@@ -4,15 +4,22 @@ service cloud.firestore {
     function signedIn() { return request.auth != null; }
     function tripDoc(tripId) { return get(/databases/$(database)/documents/trips/$(tripId)); }
     function active(data) { return data.get('deleted', false) == false; }
+    function transferActive(data) {
+      return data.get('guestTransfer', null) != null
+        && request.time < data.guestTransfer.startedAt + duration.value(3, 'm');
+    }
     function isMember(tripId) {
       return signedIn() && active(tripDoc(tripId).data)
         && request.auth.uid in tripDoc(tripId).data.memberUids;
     }
-    function canWriteExpense(tripId) {
-      let trip = tripDoc(tripId).data;
+    function canWriteExpenseOnTrip(trip) {
       return signedIn() && active(trip) && request.auth.uid in trip.memberUids
         && trip.members is list && trip.members.size() <= 10
         && trip.memberUids.size() <= 10 && trip.get('ownerId', '') != '';
+    }
+    function canWriteExpense(tripId) {
+      let trip = tripDoc(tripId).data;
+      return !transferActive(trip) && canWriteExpenseOnTrip(trip);
     }
     function owner(data) {
       return signedIn() && active(data) && data.get('ownerId', '') == request.auth.uid
@@ -81,9 +88,10 @@ service cloud.firestore {
         && (members.size() < 10 || !ids.toSet().hasAny(['']));
     }
     function memberIds(members) {
-      return [memberIdAt(members, 0), memberIdAt(members, 1), memberIdAt(members, 2),
-        memberIdAt(members, 3), memberIdAt(members, 4), memberIdAt(members, 5),
-        memberIdAt(members, 6), memberIdAt(members, 7), memberIdAt(members, 8), memberIdAt(members, 9)];
+      let padded = members.concat([{'id': ''}, {'id': ''}, {'id': ''}, {'id': ''}, {'id': ''},
+        {'id': ''}, {'id': ''}, {'id': ''}, {'id': ''}, {'id': ''}]);
+      return [padded[0].id, padded[1].id, padded[2].id, padded[3].id, padded[4].id,
+        padded[5].id, padded[6].id, padded[7].id, padded[8].id, padded[9].id];
     }
     function sumValues(v) {
       return v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7] + v[8] + v[9];
@@ -185,6 +193,34 @@ service cloud.firestore {
       return shortInvite(code)
         && getAfter(/databases/$(database)/documents/shortCodes/$(code)).data.tripId == tripId;
     }
+    function validGuestTransfer(data, transfer) {
+      return transfer is map && transfer.keys().hasOnly(['id', 'by', 'startedAt', 'sourceIndex', 'targetIndex', 'sourceId', 'targetId'])
+        && transfer.keys().hasAll(['id', 'by', 'startedAt', 'sourceIndex', 'targetIndex', 'sourceId', 'targetId'])
+        && strongInvite(transfer.id) && transfer.by == request.auth.uid && transfer.startedAt == request.time
+        && transfer.sourceIndex is int && transfer.sourceIndex >= 0 && transfer.sourceIndex < data.members.size()
+        && transfer.targetIndex is int && transfer.targetIndex >= 0 && transfer.targetIndex < data.members.size()
+        && transfer.sourceIndex != transfer.targetIndex
+        && data.members[transfer.sourceIndex].get('uid', null) == null
+        && data.members[transfer.sourceIndex].id == transfer.sourceId
+        && data.members[transfer.targetIndex].id == transfer.targetId
+        && data.members[transfer.targetIndex].get('uid', null) in data.memberUids;
+    }
+    function transferByManager(tripId) {
+      let data = tripDoc(tripId).data;
+      return transferActive(data) && data.guestTransfer.by == request.auth.uid
+        && active(data) && request.auth.uid in data.memberUids
+        && (data.get('ownerId', '') == request.auth.uid
+          || (data.get('ownerId', '') != '' && request.auth.uid in data.get('adminUids', [])))
+        && getAfter(/databases/$(database)/documents/trips/$(tripId)).data.get('guestTransfer', null) == null;
+    }
+    function validSettlementTransfer(tripId) {
+      let transfer = tripDoc(tripId).data.guestTransfer;
+      return resource.data.type == 'settlement' && resource.data.get('deleted', false) == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['paidBy', 'to'])
+        && (resource.data.paidBy == transfer.sourceId || resource.data.to == transfer.sourceId)
+        && request.resource.data.paidBy == (resource.data.paidBy == transfer.sourceId ? transfer.targetId : resource.data.paidBy)
+        && request.resource.data.to == (resource.data.to == transfer.sourceId ? transfer.targetId : resource.data.to);
+    }
     match /joinCodes/{code} {
       allow get: if signedIn() && strongInvite(code);
       allow create: if signedIn()
@@ -256,13 +292,20 @@ service cloud.firestore {
         && strongInvite(request.resource.data.joinCode)
         && validShortCode(tripId, request.resource.data.shortCode)
         && getAfter(/databases/$(database)/documents/joinCodes/$(request.resource.data.joinCode)).data.tripId == tripId
-        && !request.resource.data.keys().hasAny(['deleted', 'deletedAt', 'deletedBy']);
+        && !request.resource.data.keys().hasAny(['deleted', 'deletedAt', 'deletedBy', 'guestTransfer']);
       allow update: if signedIn()
         && resource.data.members is list && resource.data.members.size() <= 10
         && resource.data.memberUids is list && resource.data.memberUids.size() <= 10
         && request.resource.data.members is list && request.resource.data.members.size() <= 10
         && request.resource.data.memberUids is list && request.resource.data.memberUids.size() <= 10
         && (
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['guestTransfer'])
+          && (owner(resource.data) || admin(resource.data))
+          && ((!transferActive(resource.data) && validGuestTransfer(resource.data, request.resource.data.get('guestTransfer', null)))
+            || (request.resource.data.get('guestTransfer', null) == null))
+        )
+        || (!transferActive(resource.data) && (
         (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'budget', 'members', 'guestRemovalIndex'
@@ -368,6 +411,7 @@ service cloud.firestore {
           && request.resource.data.memberUids == resource.data.memberUids.removeAll([request.auth.uid])
           && request.resource.data.adminUids == resource.data.get('adminUids', []).removeAll([request.auth.uid])
         )
+        ))
       );
       allow delete: if false;
 
@@ -414,7 +458,7 @@ service cloud.firestore {
 
       match /payments/{paymentId} {
         allow read: if isMember(tripId);
-        allow create: if isMember(tripId)
+        allow create: if isMember(tripId) && !transferActive(tripDoc(tripId).data)
           && tripDoc(tripId).data.get('ownerId', '') != ''
           && tripDoc(tripId).data.members.size() <= 10
           && request.resource.data.keys().hasOnly(['paidBy', 'to', 'payerUid', 'recipientUid', 'fromIndex', 'toIndex', 'amountCents', 'amount', 'date', 'status', 'createdAt'])
@@ -437,7 +481,7 @@ service cloud.firestore {
           && request.resource.data.amount == request.resource.data.amountCents / 100.0
           && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
           && request.resource.data.status == 'pending' && request.resource.data.createdAt == request.time;
-        allow update: if isMember(tripId)
+        allow update: if isMember(tripId) && !transferActive(tripDoc(tripId).data)
           && resource.data.status == 'pending' && resource.data.recipientUid == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy'])
           && request.resource.data.status in ['confirmed', 'rejected']
@@ -454,7 +498,18 @@ service cloud.firestore {
           && !request.resource.data.keys().hasAny(['deleted', 'deletedAt', 'deletedBy'])
           && validExpensePresentation(request.resource.data)
           && validFinancials(request.resource.data, getAfter(/databases/$(database)/documents/trips/$(tripId)).data.members);
-        allow update: if canWriteExpense(tripId)
+        allow update: if transferActive(tripDoc(tripId).data) ? (
+          signedIn() && transferByManager(tripId)
+          && (resource.data.type == 'settlement' ? validSettlementTransfer(tripId) : (
+            resource.data.type == 'expense' && resource.data.get('deleted', false) == false
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'paidBy', 'splitType', 'amountCents', 'financialVersion', 'financialIds', 'paidCents', 'splitValues',
+              'payerIndex', 'splits', 'payerAmounts', 'financialProof'
+            ])
+            && validFinancials(request.resource.data, tripDoc(tripId).data.members)
+          ))
+        ) : (
+          canWriteExpenseOnTrip(tripDoc(tripId).data)
           && resource.data.type == 'expense'
           && resource.data.get('deleted', false) == false
           && (
@@ -473,7 +528,8 @@ service cloud.firestore {
               && request.resource.data.deletedAt == request.time
               && request.resource.data.deletedBy == request.auth.uid
             )
-          );
+          )
+        );
         allow delete: if false;
       }
     }

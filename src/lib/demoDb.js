@@ -6,6 +6,7 @@ import { splitwiseDateUpdates } from './tripDates';
 import { amountInCents } from './payments';
 import { todayISO } from './format';
 import { tripChangeTypes } from './tripActivity';
+import { reassignGuestTransaction } from './guestReassignment';
 
 export { meAsMember, uid8, DEMO_UID };
 
@@ -275,6 +276,31 @@ export async function changeTripAccess(tripId, action, targetUid) {
     addActivity(tripId, 'member_removed');
   } else throw new Error('Unknown membership action');
   commit();
+}
+
+export async function reassignGuestTransactions(tripId, sourceId, targetId) {
+  const trip = state.trips[tripId];
+  if (!trip || !canManageTrip(tripRole(trip, DEMO_UID))) throw new Error('Only an owner or admin can reassign transactions.');
+  checkMemberLimit(trip.members.length);
+  if (!trip.members.some((member) => member.id === sourceId && !member.uid)
+    || !trip.members.some((member) => member.id === targetId && member.uid && trip.memberUids.includes(member.uid))) {
+    throw new Error('Choose an unclaimed guest and an active member.');
+  }
+  if (Object.values(state.payments?.[tripId] || {}).some((payment) => payment.paidBy === sourceId || payment.to === sourceId)) {
+    throw new Error('A payment references this guest and needs manual review before reassignment.');
+  }
+  const expenses = { ...(state.expenses[tripId] || {}) };
+  let count = 0;
+  for (const [id, expense] of Object.entries(expenses)) {
+    const updated = reassignGuestTransaction(expense, sourceId, targetId);
+    if (updated) { expenses[id] = updated; count++; }
+  }
+  if (count > 450) throw new Error('This trip has more than 450 affected transactions. Reassignment was not applied.');
+  const next = { ...state, expenses: { ...state.expenses, [tripId]: expenses },
+    activity: { ...state.activity, [tripId]: { ...state.activity?.[tripId] } } };
+  if (count) addActivity(tripId, 'expense_updated', next);
+  commit(next);
+  return count;
 }
 
 export async function addExpensesBulk(tripId, list, guests = [], options = {}) {

@@ -1,16 +1,17 @@
 import {
-  collection, doc, getDoc, getDocs, setDoc, updateDoc, onSnapshot, orderBy, query,
-  serverTimestamp, where, runTransaction, arrayUnion, writeBatch, limit
+  collection, doc, getDoc, getDocs, getDocsFromServer, setDoc, updateDoc, onSnapshot, orderBy, query,
+  serverTimestamp, where, runTransaction, arrayUnion, writeBatch, limit, deleteField
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
-import { canManageTrip, checkMemberLimit, tripRole } from './permissions';
+import { canManageTrip, checkMemberLimit, tripIsReadOnly, tripRole } from './permissions';
 import { splitwiseDateUpdates } from './tripDates';
-import { enqueueExpenseDrafts, expenseSnapshot, sameExpense } from './offlineExpenses';
+import { enqueueExpenseDrafts, expenseSnapshot, listExpenseDrafts, sameExpense } from './offlineExpenses';
 import { normalizeProfile } from './profile';
 import { amountInCents } from './payments';
 import { todayISO } from './format';
 import { decodeExpense, encodeExpense } from './financialProof';
 import { tripChangeTypes } from './tripActivity';
+import { reassignGuestTransaction } from './guestReassignment';
 
 export const uid8 = () => Math.random().toString(36).slice(2, 10);
 
@@ -376,6 +377,71 @@ export async function changeTripAccess(tripId, action, targetUid) {
       addActivity(tx, tripId, 'member_removed');
     }
     else throw new Error('Unknown membership action');
+  });
+}
+
+export async function reassignGuestTransactions(tripId, sourceId, targetId) {
+  const uid = draftUser();
+  if (!navigator.locks) throw new Error('This browser cannot safely coordinate expense drafts.');
+  return navigator.locks.request(`tripsplit-expense-sync-${uid}`, async () => {
+    if ((await listExpenseDrafts(uid)).some((draft) => draft.tripId === tripId)) {
+      throw new Error('Sync or review your expense drafts for this trip before reassigning.');
+    }
+    const ref = doc(db, 'trips', tripId);
+    const operationId = makeCode();
+    await runTransaction(db, async (tx) => {
+      const snapshot = await tx.get(ref);
+      if (!snapshot.exists()) throw new Error('Trip not found.');
+      const trip = snapshot.data();
+      if (!canManageTrip(tripRole(trip, uid)) || tripIsReadOnly(trip)) throw new Error('Only an owner or admin of an editable trip can reassign transactions.');
+      if (trip.guestTransfer && trip.guestTransfer.startedAt.toMillis() + 180000 > Date.now()) {
+        throw new Error('Another reassignment is in progress. Try again shortly.');
+      }
+      const sourceIndex = trip.members.findIndex((member) => member.id === sourceId && !member.uid);
+      const targetIndex = trip.members.findIndex((member) => member.id === targetId && member.uid && trip.memberUids.includes(member.uid));
+      if (sourceIndex < 0 || targetIndex < 0 || sourceIndex === targetIndex) throw new Error('Choose an unclaimed guest and an active member.');
+      tx.update(ref, { guestTransfer: { id: operationId, by: uid, startedAt: serverTimestamp(),
+        sourceIndex, targetIndex, sourceId, targetId } });
+    });
+
+    try {
+      const [expenseSnapshot, paymentSnapshot] = await Promise.all([
+        getDocsFromServer(expCol(tripId)), getDocsFromServer(collection(db, 'trips', tripId, 'payments'))
+      ]);
+      if (paymentSnapshot.docs.some((entry) => entry.data().paidBy === sourceId || entry.data().to === sourceId)) {
+        throw new Error('A payment references this guest and needs manual review before reassignment.');
+      }
+      const refs = expenseSnapshot.docs.filter((entry) => {
+        const data = entry.data();
+        return !data.deleted && Boolean(reassignGuestTransaction(decodeExpense(data), sourceId, targetId));
+      }).map((entry) => entry.ref);
+      if (refs.length > 450) throw new Error('This trip has more than 450 affected transactions. Reassignment was not applied.');
+      await runTransaction(db, async (tx) => {
+        const tripSnapshot = await tx.get(ref);
+        if (tripSnapshot.data()?.guestTransfer?.id !== operationId) throw new Error('The reassignment lock expired or changed. Please retry.');
+        const snapshots = await Promise.all(refs.map((expenseRef) => tx.get(expenseRef)));
+        for (const snapshot of snapshots) {
+          if (!snapshot.exists()) throw new Error('A transaction changed during reassignment. Please retry.');
+          const updated = reassignGuestTransaction(decodeExpense(snapshot.data()), sourceId, targetId);
+          if (!updated) throw new Error('A transaction changed during reassignment. Please retry.');
+          if (updated.type === 'settlement') tx.update(snapshot.ref, { paidBy: updated.paidBy, to: updated.to });
+          else tx.set(snapshot.ref, encodeExpense(updated));
+        }
+        tx.update(ref, { guestTransfer: deleteField() });
+        if (refs.length) addActivity(tx, tripId, 'expense_updated');
+      });
+      return refs.length;
+    } catch (error) {
+      try {
+        await runTransaction(db, async (tx) => {
+          const snapshot = await tx.get(ref);
+          if (snapshot.data()?.guestTransfer?.id === operationId) tx.update(ref, { guestTransfer: deleteField() });
+        });
+      } catch (releaseError) {
+        throw new Error(`${error.message} The reassignment lock could not be cleared: ${releaseError.message}. It expires after three minutes.`);
+      }
+      throw error;
+    }
   });
 }
 

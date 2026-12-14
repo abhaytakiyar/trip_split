@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
-import { tripAttention } from './tripAttention.js';
+import { balanceNoticeKey, loadViewedBalances, saveViewedBalance, tripAttention } from './tripAttention.js';
 
 const trip = {
   id: 'trip', ownerId: 'owner', memberUids: ['owner', 'other'], adminUids: [],
@@ -51,4 +51,22 @@ test('read-only trips do not show actions that cannot be reviewed', () => {
   });
   assert.equal(result.requests, 0);
   assert.equal(result.payments, 0);
+});
+
+test('viewed credit notices are stored per account and trip and change with the balance', () => {
+  const values = new Map();
+  const storage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  const key = balanceNoticeKey('INR', 50);
+  saveViewedBalance(storage, 'owner', {}, 'trip', key);
+  const viewed = loadViewedBalances(storage, 'owner');
+  assert.equal(viewed.trip, key);
+  assert.notEqual(viewed.trip, balanceNoticeKey('INR', 51));
+  assert.notEqual(viewed.trip, balanceNoticeKey('USD', 50));
+  assert.equal(viewed.other, undefined);
+  assert.deepEqual(loadViewedBalances(storage, 'other'), {});
+  assert.equal(balanceNoticeKey('INR', -50), null);
+  assert.equal(balanceNoticeKey('INR', null), null);
+  values.set('tripsplit-viewed-balances-owner', '[]');
+  assert.throws(() => loadViewedBalances(storage, 'owner'), /Invalid saved balance read status/);
+  assert.throws(() => saveViewedBalance({ setItem() { throw new Error('storage blocked'); } }, 'owner', {}, 'trip', key), /storage blocked/);
 });

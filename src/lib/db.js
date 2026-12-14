@@ -32,3 +32,4 @@ export const updateExpense = (...a) => impl.updateExpense(...a);
 export const deleteExpense = (...a) => impl.deleteExpense(...a);
 export const addExpensesBulk = (...a) => impl.addExpensesBulk(...a);
 export const changeTripAccess = (...a) => impl.changeTripAccess(...a);
+export const reassignGuestTransactions = (...a) => impl.reassignGuestTransactions(...a);

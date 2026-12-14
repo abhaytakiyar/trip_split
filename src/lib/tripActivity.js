@@ -17,6 +17,11 @@ export function loadActivityReadStatus(storage, uid) {
   return ids;
 }
 
+export function unreadActivity(activities, seen) {
+  const seenIds = new Set(seen);
+  return activities.filter((item) => !seenIds.has(`${item.trip.id}:${item.id}`));
+}
+
 export function saveActivityReadStatus(storage, uid, seen, activities) {
   const ids = [...new Set([...activities.map((item) => `${item.trip.id}:${item.id}`), ...seen])].slice(0, 1000);
   storage.setItem(`tripsplit-activity-seen-${uid}`, JSON.stringify(ids));

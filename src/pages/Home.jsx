@@ -5,8 +5,8 @@ import { useAuth } from '../context/AuthContext';
 import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchJoinRequests, watchTripActivity } from '../lib/db';
 import { tripBg, prettyDate, daysBetween, todayISO, haptic, money, TRIP_CARD_HEIGHT } from '../lib/format';
 import { canManageTrip, tripIsReadOnly, tripRole } from '../lib/permissions';
-import { tripAttention } from '../lib/tripAttention';
-import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus } from '../lib/tripActivity';
+import { balanceNoticeKey, loadViewedBalances, saveViewedBalance, tripAttention } from '../lib/tripAttention';
+import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus, unreadActivity } from '../lib/tripActivity';
 import { shareTripInvite } from '../lib/shareTrip';
 import { ActionConfirmation, Sheet, Empty, useToast, Avatar, ThemeToggle, VersionTag, AppFooter } from '../components/ui';
 import { useExpenseDrafts } from '../components/ExpenseSync';
@@ -31,12 +31,20 @@ function loadSeen(uid) {
   }
 }
 
+function loadSeenBalances(uid) {
+  try {
+    return { trips: loadViewedBalances(localStorage, uid), error: '' };
+  } catch (error) {
+    return { trips: {}, error: `Could not load balance read status: ${error.message}` };
+  }
+}
+
 function activityTime(item) {
   const ms = item.createdAt?.toMillis?.() ?? item.createdAt;
   return typeof ms === 'number' && Number.isFinite(ms) ? ms : 0;
 }
 
-function TripCard({ trip, index, onActions, onSummary }) {
+function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   const { user, demo } = useAuth();
   const drafts = useExpenseDrafts();
   const [expenses, setExpenses] = useState({ items: null, error: '' });
@@ -76,14 +84,20 @@ function TripCard({ trip, index, onActions, onSummary }) {
     trip, uid: user.uid, expenses: expenses.items, payments: payments.items,
     requests: canReviewRequests ? requests.items : null, drafts
   });
+  const balanceKey = balanceNoticeKey(trip.currency, attention.net);
   const badges = [
     attention.requests > 0 && `${attention.requests} join ${attention.requests === 1 ? 'request' : 'requests'}`,
     attention.payments > 0 && `${attention.payments} ${attention.payments === 1 ? 'payment' : 'payments'} to confirm`,
     attention.sync > 0 && `${attention.sync} ${attention.sync === 1 ? 'change' : 'changes'} to sync`,
     attention.syncReview > 0 && `${attention.syncReview} sync ${attention.syncReview === 1 ? 'issue' : 'issues'}`,
-    attention.flagged > 0 && `${attention.flagged} flagged`,
-    attention.net !== null && `${attention.net < 0 ? 'You owe' : 'You get back'} ${money(Math.abs(attention.net), trip.currency)}`
-  ].filter(Boolean);
+    attention.flagged > 0 && `${attention.flagged} flagged`
+  ].filter(Boolean).map((label) => ({ label }));
+  if (attention.net !== null && (!balanceKey || viewedBalances[trip.id] !== balanceKey)) {
+    badges.push({
+      label: `${attention.net < 0 ? 'You owe' : 'You get back'} ${money(Math.abs(attention.net), trip.currency)}`,
+      balanceKey
+    });
+  }
   const errors = [
     expenses.error && { label: 'Expenses unavailable', detail: expenses.error },
     payments.error && { label: 'Payments unavailable', detail: payments.error },
@@ -95,7 +109,7 @@ function TripCard({ trip, index, onActions, onSummary }) {
 
   useEffect(() => {
     onSummary(trip.id, { badges, errors, loading, activity: activity.items || [], activityReady: !!activity.items && !activity.error });
-  }, [trip, expenses, payments, requests, activity, drafts, canReviewRequests, onSummary]);
+  }, [trip, expenses, payments, requests, activity, drafts, canReviewRequests, onSummary, viewedBalances]);
 
   const cancelPress = () => {
     clearTimeout(timer.current);
@@ -183,6 +197,8 @@ export default function Home() {
   const [summaries, setSummaries] = useState({});
   const [readStatus, setReadStatus] = useState(() => loadSeen(user.uid));
   const { ids: seen, error: seenError } = readStatus;
+  const [balanceReadStatus, setBalanceReadStatus] = useState(() => loadSeenBalances(user.uid));
+  const { trips: viewedBalances, error: balanceReadError } = balanceReadStatus;
   const actionTrigger = useRef(null);
   const profileTrigger = useRef(null);
   const bellTrigger = useRef(null);
@@ -270,12 +286,25 @@ export default function Home() {
   const activeTrips = trips || [];
   const activities = activeTrips.flatMap((trip) => (summaries[trip.id]?.activity || []).map((item) => ({ ...item, trip })))
     .sort((a, b) => activityTime(b) - activityTime(a));
-  const unread = activities.filter((item) => !seen.includes(`${item.trip.id}:${item.id}`));
+  const unread = unreadActivity(activities, seen);
   const pendingCount = activeTrips.reduce((sum, trip) => sum + (summaries[trip.id]?.badges.length || 0), 0);
-  const markRead = () => {
+  const markRead = (items) => {
     try {
-      setReadStatus({ ids: saveActivityReadStatus(localStorage, user.uid, seen, activities), error: '' });
-    } catch (error) { setReadStatus((current) => ({ ...current, error: `Could not save read status: ${error.message}` })); }
+      setReadStatus({ ids: saveActivityReadStatus(localStorage, user.uid, seen, items), error: '' });
+      return true;
+    } catch (error) {
+      setReadStatus((current) => ({ ...current, error: `Could not save read status: ${error.message}` }));
+      return false;
+    }
+  };
+  const markBalanceRead = (tripId, key) => {
+    try {
+      setBalanceReadStatus({ trips: saveViewedBalance(localStorage, user.uid, viewedBalances, tripId, key), error: '' });
+      return true;
+    } catch (error) {
+      setBalanceReadStatus((current) => ({ ...current, error: `Could not save balance read status: ${error.message}` }));
+      return false;
+    }
   };
 
   return (
@@ -308,7 +337,7 @@ export default function Home() {
           action={<button className="btn primary" onClick={() => setSheet('new')}><Plus size={18} /> Start a trip</button>} />
       )}
       <div className="trip-list">
-        {trips?.map((trip, i) => <TripCard key={trip.id} trip={trip} index={i} onActions={openActions} onSummary={onSummary} />)}
+        {trips?.map((trip, i) => <TripCard key={trip.id} trip={trip} index={i} onActions={openActions} onSummary={onSummary} viewedBalances={viewedBalances} />)}
       </div>
 
       <AppFooter />
@@ -325,6 +354,7 @@ export default function Home() {
       <Sheet open={sheet === 'notifications'} onClose={() => { setSheet(null); bellTrigger.current?.focus(); }} title="Notifications" tall autoFocusClose>
         <div className="notifications">
           <h4>Needs attention</h4>
+          {balanceReadError && <p className="notification-error" role="alert">{balanceReadError}</p>}
           {trips === null && <p className="muted small">Loading trips…</p>}
           {trips !== null && activeTrips.every((trip) => summaries[trip.id] && !summaries[trip.id].badges.length && !summaries[trip.id].errors.length && !summaries[trip.id].loading) && <p className="muted small">Nothing to review right now.</p>}
           {activeTrips.map((trip) => {
@@ -333,14 +363,18 @@ export default function Home() {
               {!summary && <p className="muted small">Checking {trip.name}…</p>}
               {summary?.loading && <p className="muted small">Checking {trip.name}…</p>}
               {summary?.errors.map((error) => <p className="notification-error" key={error.label}>{trip.name}: {error.label} — {error.detail}</p>)}
-              {summary?.badges.map((badge) => <Link className="notification-item" key={badge} to={`/trip/${trip.id}`}><strong>{badge}</strong><span>{trip.name}</span></Link>)}
+              {summary?.badges.map((badge) => <Link className="notification-item" key={badge.label} to={`/trip/${trip.id}`}
+                onClick={(event) => { if (badge.balanceKey && !markBalanceRead(trip.id, badge.balanceKey)) event.preventDefault(); }}>
+                <strong>{badge.label}</strong><span>{trip.name}</span>
+              </Link>)}
             </div>;
           })}
-          <div className="notification-heading"><h4>Recent activity</h4>{unread.length > 0 && <button className="link small" onClick={markRead}>Mark read</button>}</div>
+          <div className="notification-heading"><h4>Recent activity</h4>{unread.length > 0 && <button className="link small" onClick={() => markRead(unread)}>Mark all read</button>}</div>
           {seenError && <p className="notification-error">{seenError}</p>}
-          {!activities.length && trips !== null && activeTrips.every((trip) => summaries[trip.id]?.activityReady) && <p className="muted small">No recent activity yet.</p>}
-          {activities.map((item) => <Link className="notification-item" key={`${item.trip.id}:${item.id}`} to={`/trip/${item.trip.id}`}>
-            <strong>{!seen.includes(`${item.trip.id}:${item.id}`) && <span className="activity-unread" />}{ACTIVITY_LABELS[item.type]}</strong>
+          {!unread.length && trips !== null && activeTrips.every((trip) => summaries[trip.id]?.activityReady) && <p className="muted small">No unread activity.</p>}
+          {unread.map((item) => <Link className="notification-item" key={`${item.trip.id}:${item.id}`} to={`/trip/${item.trip.id}`}
+            onClick={(event) => { if (!markRead([item])) event.preventDefault(); }}>
+            <strong><span className="activity-unread" />{ACTIVITY_LABELS[item.type]}</strong>
             <span>{item.trip.name} · {item.trip.members.find((member) => member.uid === item.actorUid)?.name || 'Trip member'}{activityTime(item) ? ` · ${new Date(activityTime(item)).toLocaleString()}` : ''}</span>
           </Link>)}
         </div>

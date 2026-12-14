@@ -5,7 +5,7 @@ import {
   Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { watchTrip, watchExpenses, watchPayments, recordPayment, reviewPayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, watchJoinRequests, reviewJoinRequest, uid8 } from '../lib/db';
+import { watchTrip, watchExpenses, watchPayments, recordPayment, reviewPayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, watchJoinRequests, reviewJoinRequest, uid8 } from '../lib/db';
 import { computeBalances, simplifyDebts, shareOf } from '../lib/balances';
 import { confirmedSettlements, paymentsOf } from '../lib/payments';
 import { tripRole, tripIsReadOnly, canManageTrip, canEditExpense, canDeleteExpense, checkMemberLimit } from '../lib/permissions';
@@ -216,7 +216,7 @@ export default function Trip() {
         {tab === 'feed' && <Feed {...{ trip, expenses, byId, me, role, onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import') }} />}
         {tab === 'balances' && <Balances {...{ trip, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }} />}
         {tab === 'insights' && <Insights {...{ trip, spends, bal, byId, total, me }} />}
-        {tab === 'crew' && <Crew {...{ trip, me, user, demo, role, expenses, toast, readOnly }} />}
+        {tab === 'crew' && <Crew {...{ trip, me, user, demo, role, expenses, drafts, toast, readOnly }} />}
       </div>
 
       {tab === 'feed' && role && fab && <div className="fab-backdrop" onClick={() => setFab(false)} />}
@@ -522,7 +522,7 @@ function Insights({ trip, spends, bal, byId, total, me }) {
 }
 
 /* ---------------------------------- Crew ---------------------------------- */
-function Crew({ trip, me, user, demo, role, expenses, toast, readOnly }) {
+function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly }) {
   const [newName, setNewName] = useState('');
   const [busyMember, setBusyMember] = useState(false);
   const [selectedMemberId, setSelectedMemberId] = useState(null);
@@ -532,9 +532,16 @@ function Crew({ trip, me, user, demo, role, expenses, toast, readOnly }) {
   const [requestError, setRequestError] = useState('');
   const [requestGuest, setRequestGuest] = useState({});
   const [busyRequest, setBusyRequest] = useState('');
+  const [transferGuestId, setTransferGuestId] = useState(null);
+  const [transferTargetId, setTransferTargetId] = useState('');
+  const [confirmTransfer, setConfirmTransfer] = useState(false);
   const memberActionTrigger = useRef(null);
+  const transferTrigger = useRef(null);
   const profileTrigger = useRef(null);
   const selectedMember = trip.members.find((m) => m.id === selectedMemberId);
+  const transferGuest = trip.members.find((member) => member.id === transferGuestId && !member.uid);
+  const transferTargets = trip.members.filter((member) => member.uid && trip.memberUids.includes(member.uid));
+  const transferTarget = transferTargets.find((member) => member.id === transferTargetId);
   const selectedRole = selectedMember?.uid && tripRole(trip, selectedMember.uid);
   const canActOnSelected = selectedMember?.uid !== user.uid
     && (role === 'owner' ? Boolean(selectedRole) : role === 'admin' && selectedRole === 'member');
@@ -555,6 +562,30 @@ function Crew({ trip, me, user, demo, role, expenses, toast, readOnly }) {
     setSelectedMemberId(null);
     setPendingMemberAction(null);
     memberActionTrigger.current?.focus();
+  };
+  const closeTransfer = () => {
+    if (busyMember) return;
+    setTransferGuestId(null);
+    setTransferTargetId('');
+    setConfirmTransfer(false);
+    transferTrigger.current?.focus();
+  };
+  const confirmGuestTransfer = async () => {
+    if (busyMember) return;
+    if (!canManageTrip(role) || readOnly || !transferGuest || !transferTarget) {
+      return toast('The guest, member or your permissions have changed.', 'err');
+    }
+    if (drafts.some((draft) => draft.tripId === trip.id)) return toast('Sync or review your expense drafts for this trip first.', 'err');
+    setBusyMember(true);
+    try {
+      const count = await reassignGuestTransactions(trip.id, transferGuest.id, transferTarget.id);
+      setTransferGuestId(null);
+      setTransferTargetId('');
+      setConfirmTransfer(false);
+      transferTrigger.current?.focus();
+      toast(`${count} ${count === 1 ? 'transaction' : 'transactions'} reassigned`);
+    } catch (error) { toast(error.message, 'err'); }
+    finally { setBusyMember(false); }
   };
 
   const share = async () => {
@@ -670,7 +701,12 @@ function Crew({ trip, me, user, demo, role, expenses, toast, readOnly }) {
             </div>
             {m.uid === user.uid && <button type="button" ref={profileTrigger} className="icon-btn"
               onClick={() => setEditProfile(true)} aria-label="View your profile" aria-haspopup="dialog"><UserRound size={16} /></button>}
-            {canManage && !m.uid && <button type="button" className="icon-btn" disabled={busyMember} onClick={(event) => requestRemovePlaceholder(m, event.currentTarget)} aria-label={`Remove ${m.name}`}><X size={16} /></button>}
+            {canManage && !m.uid && <>
+              <button type="button" className="icon-btn" disabled={busyMember || !transferTargets.length}
+                onClick={(event) => { transferTrigger.current = event.currentTarget; setTransferGuestId(m.id); }}
+                aria-label={`Reassign transactions for ${m.name}`} aria-haspopup="dialog"><Share2 size={16} /></button>
+              <button type="button" className="icon-btn" disabled={busyMember} onClick={(event) => requestRemovePlaceholder(m, event.currentTarget)} aria-label={`Remove ${m.name}`}><X size={16} /></button>
+            </>}
             {m.uid && m.uid !== user.uid && (role === 'owner' ? tripRole(trip, m.uid) : role === 'admin' && tripRole(trip, m.uid) === 'member') &&
               <button type="button" className="icon-btn" disabled={busyMember} onClick={(event) => { memberActionTrigger.current = event.currentTarget; setSelectedMemberId(m.id); }}
                 aria-label={`Actions for ${m.name}`} aria-haspopup="dialog"><MoreHorizontal size={20} /></button>}
@@ -683,6 +719,23 @@ function Crew({ trip, me, user, demo, role, expenses, toast, readOnly }) {
       </div>
 
       <ProfileSheet open={Boolean(me && editProfile)} onClose={() => { setEditProfile(false); profileTrigger.current?.focus(); }} />
+
+      <Sheet open={Boolean(transferGuestId)} onClose={closeTransfer} title={confirmTransfer ? 'Confirm reassignment' : 'Reassign guest transactions'} closeDisabled={busyMember}>
+        {confirmTransfer && transferGuest && transferTarget ? <ActionConfirmation
+          message={<>Move <b>{transferGuest.name}</b>'s transactions to <b>{transferTarget.name}</b>?</>}
+          detail="The guest stays in the trip. Contributions and shares are combined; historical settlement expenses are included. Deleted transactions are not moved. Ask everyone to sync first: offline drafts that sync later are not moved. This requires a connection and temporarily pauses financial changes."
+          confirmLabel="Reassign transactions" busy={busyMember} destructive={false} onConfirm={confirmGuestTransfer} onCancel={() => setConfirmTransfer(false)} />
+          : <div className="stack">
+            <p className="muted small">Move up to 450 active transactions from this guest to an existing active member. The guest will remain in the trip.</p>
+            <label className="field"><span>Move {transferGuest?.name || 'guest'} to</span>
+              <select className="input" value={transferTargetId} onChange={(event) => setTransferTargetId(event.target.value)}>
+                <option value="">Choose a member</option>
+                {transferTargets.map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+              </select>
+            </label>
+            <button type="button" className="btn primary block" disabled={!transferGuest || !transferTarget || !canManage || readOnly} onClick={() => setConfirmTransfer(true)}>Continue</button>
+          </div>}
+      </Sheet>
 
       <Sheet open={Boolean(selectedMember && (canActOnSelected || showMemberConfirmation))} onClose={closeMemberActions}
         title={showMemberConfirmation
