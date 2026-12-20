@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import QRCode from 'qrcode';
 import {
-  ArrowLeft, Plus, FileUp, ListOrdered, Scale, PieChart, Users, Search, Flag, Share2, Copy,
+  ArrowLeft, ArrowUp, ArrowDown, Plus, FileUp, ListOrdered, Scale, PieChart, Users, Search, SlidersHorizontal, ChevronRight, Flag, Share2, Copy,
   Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound, Check
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { watchTrip, watchExpenses, watchPayments, recordPayment, reviewPayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, watchJoinRequests, reviewJoinRequest, uid8 } from '../lib/db';
-import { computeBalances, simplifyDebts, shareOf } from '../lib/balances';
+import { watchTrip, watchExpenses, watchPayments, recordPayment, recordExpenseSettlement, reviewPayment, reversePayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, watchJoinRequests, reviewJoinRequest, uid8 } from '../lib/db';
+import { computeBalances, expenseSettlementProgress, simplifyDebts, shareOf, trackedExpenseTotal } from '../lib/balances';
 import { confirmedSettlements, paymentsOf } from '../lib/payments';
 import { tripRole, tripIsReadOnly, canManageTrip, canEditExpense, canDeleteExpense, checkMemberLimit } from '../lib/permissions';
 import { shareTripInvite } from '../lib/shareTrip';
@@ -18,8 +19,10 @@ import ImportSheet from '../components/ImportSheet';
 import TripForm from '../components/TripForm';
 import ProfileSheet from '../components/ProfileSheet';
 import CurrencyInput from '../components/CurrencyInput';
+import ExpenseSettlementSheet from '../components/ExpenseSettlementSheet';
 import { useExpenseDrafts } from '../components/ExpenseSync';
 import { overlayExpenseDrafts } from '../lib/offlineExpenses';
+import { effectiveEndDate } from '../lib/tripDates';
 
 const TABS = [
   ['feed', 'Timeline', ListOrdered],
@@ -30,6 +33,10 @@ const TABS = [
 
 function payerNames(expense, byId, me) {
   return Object.keys(paymentsOf(expense)).map((id) => id === me?.id ? 'You' : (byId[id]?.name || 'Unknown member')).join(', ');
+}
+
+function makeSettlementId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 export default function Trip() {
@@ -52,6 +59,7 @@ export default function Trip() {
   const [party, setParty] = useState(0);
   const [busyTripAction, setBusyTripAction] = useState(false);
   const [pendingTripAction, setPendingTripAction] = useState(null);
+  const [expenseSettlement, setExpenseSettlement] = useState(null);
   const settingsTrigger = useRef(null);
 
   const trip = useMemo(() => {
@@ -87,7 +95,11 @@ export default function Trip() {
   const bal = useMemo(() => (trip ? computeBalances(trip.members, expenses) : null), [trip, expenses]);
   const debts = useMemo(() => (bal ? simplifyDebts(bal.net) : []), [bal]);
   const spends = expenses.filter((e) => e.type !== 'settlement');
-  const total = spends.filter((e) => !e.personal).reduce((a, e) => a + e.amount, 0);
+  const total = trackedExpenseTotal(spends);
+  const visibleTabs = TABS.filter(([key]) => key !== 'insights' || spends.length > 0);
+  useEffect(() => {
+    if (tab === 'insights' && spends.length === 0) setTab('feed');
+  }, [tab, spends.length]);
 
   if (trip === undefined) return <div className="splash"><div className="logo-orb">{'🧳'}</div></div>;
   if (trip === null || !isMember) return (
@@ -151,17 +163,28 @@ export default function Trip() {
   };
 
   const today = todayISO();
-  const tripDays = daysBetween(trip.startDate, trip.endDate) + 1;
+  const tripEndDate = effectiveEndDate(trip);
+  const tripDays = daysBetween(trip.startDate, tripEndDate) + 1;
   const dayNo = today < trip.startDate ? 0 : Math.min(daysBetween(trip.startDate, today) + 1, tripDays);
   const myNet = me ? bal.net[me.id] || 0 : 0;
   const owner = trip.ownerId ? trip.members.find((member) => member.uid === trip.ownerId) : null;
   const summary = <>
     <div className="hero-stats">
-      <div><small>Group spend</small><b className="count-up">{money(total, cur)}</b></div>
-      <div className={myNet >= 0 ? 'pos' : 'neg'}>
-        <small>{Math.abs(myNet) < 0.01 ? 'You are' : myNet > 0 ? 'You get back' : 'You owe'}</small>
-        <b>{Math.abs(myNet) < 0.01 ? 'Settled ✨' : money(Math.abs(myNet), cur)}</b>
-      </div>
+      <button type="button" className="hero-stat-card" onClick={() => setTab('insights')} aria-label={`Group spend ${money(total, cur)}. Open insights`}>
+        <span className="hero-stat-icon spend"><Users size={24} /></span>
+        <span className="hero-stat-copy"><small>Group spend</small><b className="count-up">{money(total, cur)}</b></span>
+        <ChevronRight className="hero-stat-chevron" size={20} />
+      </button>
+      <button type="button" className="hero-stat-card" onClick={() => setTab('balances')} aria-label={`${myNet < -0.01 ? 'You owe' : myNet > 0.01 ? 'You get back' : 'Settled'} ${money(Math.abs(myNet), cur)}. Open balances`}>
+        <span className={`hero-stat-icon balance ${myNet < -0.01 ? 'owing' : ''}`}>
+          {myNet < -0.01 ? <ArrowUp size={26} /> : myNet > 0.01 ? <ArrowDown size={26} /> : <Check size={24} />}
+        </span>
+        <span className={`hero-stat-copy ${myNet < -0.01 ? 'neg' : myNet > 0.01 ? 'pos' : ''}`}>
+          <small>{Math.abs(myNet) < 0.01 ? 'You are' : myNet > 0 ? 'You get back' : 'You owe'}</small>
+          <b>{Math.abs(myNet) < 0.01 ? 'Settled' : money(Math.abs(myNet), cur)}</b>
+        </span>
+        <ChevronRight className="hero-stat-chevron" size={20} />
+      </button>
     </div>
     {trip.budget > 0 && (
       <div className="budget">
@@ -186,26 +209,23 @@ export default function Trip() {
           <span className="trip-emoji big">{trip.emoji}</span>
           <div>
             <h1>{trip.name}</h1>
-            <p>{prettyDate(trip.startDate)} – {prettyDate(trip.endDate)} · {dayNo ? `Day ${dayNo}/${tripDays}` : `${daysBetween(today, trip.startDate)} days to go`}</p>
+            <p>{prettyDate(trip.startDate)} – {prettyDate(tripEndDate)} · {dayNo ? `Day ${dayNo}/${tripDays}` : `${daysBetween(today, trip.startDate)} days to go`}</p>
             <p>Trip owner: {owner ? `${owner.name}${owner.uid === user.uid ? ' (you)' : ''}` : 'Unavailable'}</p>
           </div>
         </div>
-        {!trip.cover && summary}
       </div>
-      {trip.cover && <div className="photo-trip-summary">{summary}</div>}
+      <div className="trip-summary">{summary}</div>
 
       {readOnly ? <p className="error">This trip has more than 10 participants and is read-only until it is reviewed.</p>
         : !role && <p className="error">This trip needs an ownership review before changes can be made.</p>}
       {expenseError && <p className="error">Expenses could not be loaded: {expenseError} Balances may be incomplete.</p>}
-      <div className="action-bar">
-        {role && <>
-        <button onClick={() => open('expense')}><Plus size={20} /><span>Add</span></button>
-        <button onClick={() => open('import')}><FileUp size={20} /><span>Import</span></button>
-        </>}
-      </div>
+      {role && <div className="action-bar">
+        <button className="action-add" onClick={() => open('expense')}><Plus size={22} /><span>Add Expense</span></button>
+        <button className="action-import" onClick={() => open('import')}><FileUp size={20} /><span>Import</span></button>
+      </div>}
 
       <nav className="tabs">
-        {TABS.map(([k, label, Icon]) => (
+        {visibleTabs.map(([k, label, Icon]) => (
           <button key={k} className={tab === k ? 'on' : ''} onClick={() => { haptic(5); setTab(k); }}>
             <Icon size={18} /><span>{label}</span>
           </button>
@@ -213,8 +233,13 @@ export default function Trip() {
       </nav>
 
       <div className="tab-body" key={tab}>
-        {tab === 'feed' && <Feed {...{ trip, expenses, byId, me, role, onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import') }} />}
-        {tab === 'balances' && <Balances {...{ trip, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }} />}
+        {tab === 'feed' && <Feed {...{
+          trip, expenses, payments, byId, me, role,
+          canSettle: paymentsLoaded && !paymentError && !expenseError && !readOnly,
+          onSettle: (expense, debt) => setExpenseSettlement({ expense, debt: { ...debt, idempotencyKey: makeSettlementId() } }),
+          onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import')
+        }} />}
+        {tab === 'balances' && <Balances {...{ trip, expenses, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }} />}
         {tab === 'insights' && <Insights {...{ trip, spends, bal, byId, total, me }} />}
         {tab === 'crew' && <Crew {...{ trip, me, user, demo, role, expenses, drafts, toast, readOnly }} />}
       </div>
@@ -228,9 +253,20 @@ export default function Trip() {
 
       <ExpenseSheet open={sheet === 'expense'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expense={editing} preset={preset}
         canDelete={Boolean(editing && canDeleteExpense(role, editing, user.uid))} />
+      <ExpenseSettlementSheet
+        settlement={expenseSettlement}
+        trip={trip}
+        byId={byId}
+        onClose={() => setExpenseSettlement(null)}
+        onSubmit={async (settlement, amount) => {
+          await recordExpenseSettlement(trip, settlement.expense, user, { ...settlement.debt, amount });
+          setExpenseSettlement(null);
+          toast('Payment sent for confirmation');
+        }}
+      />
       <ImportSheet open={sheet === 'import'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expenses={expenses} />
       <Sheet open={sheet === 'editTrip'} onClose={() => setSheet(null)} title="Edit trip ✏️">
-        <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDate, budget: trip.budget || '' }}
+        <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDate, endDateAuto: trip.endDateAuto, budget: trip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => { await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅'); }} />
       </Sheet>
       <Sheet open={sheet === 'tripSettings'} onClose={closeSettings}
@@ -254,9 +290,11 @@ export default function Trip() {
 }
 
 /* ---------------------------------- Timeline ---------------------------------- */
-function Feed({ trip, expenses, byId, me, role, onOpen, onAdd, onImport }) {
+function Feed({ trip, expenses, payments = [], byId, me, role, canSettle, onSettle, onOpen, onAdd, onImport }) {
   const [q, setQ] = useState('');
+  const tripEndDate = effectiveEndDate(trip);
   const [filter, setFilter] = useState('all');
+  const [showExtraFilters, setShowExtraFilters] = useState(false);
   const flaggedCount = expenses.filter((e) => e.flagged).length;
 
   const list = expenses.filter((e) => {
@@ -272,38 +310,48 @@ function Feed({ trip, expenses, byId, me, role, onOpen, onAdd, onImport }) {
   Object.values(groups).forEach((items) => items.sort((a, b) => (b.time || '').localeCompare(a.time || '') || created(b) - created(a)));
 
   if (!expenses.length) return (
-    <Empty emoji="🧾" title="No expenses yet" text={role ? 'Add one manually or drop a bank statement and let the magic happen.' : 'No expenses have been recorded.'}
+    <Empty emoji="🧾" title="No expenses yet" text={role ? 'Add an expense or import a statement to start tracking costs.' : 'No expenses have been recorded.'}
       action={role && <div className="row gap"><button className="btn primary" onClick={onAdd}><Plus size={18} /> Add</button><button className="btn ghost" onClick={onImport}><FileUp size={18} /> Import</button></div>} />
   );
 
   return (
     <>
-      <div className="input-icon"><Search size={16} /><input className="input" placeholder="Search expenses" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+      <div className="feed-toolbar">
+        <div className="input-icon"><Search size={19} /><input className="input" placeholder="Search expenses..." value={q} onChange={(e) => setQ(e.target.value)} /></div>
+        <button type="button" className={`feed-filter-button ${showExtraFilters || ['flagged', 'mine', 'settle'].includes(filter) ? 'on' : ''}`}
+          onClick={() => setShowExtraFilters((value) => !value)} aria-label="Show more filters" aria-expanded={showExtraFilters}>
+          <SlidersHorizontal size={20} />
+        </button>
+      </div>
       <div className="chips scroll">
         <button className={`chip ${filter === 'all' ? 'on' : ''}`} onClick={() => setFilter('all')}>All</button>
-        {flaggedCount > 0 && <button className={`chip warn ${filter === 'flagged' ? 'on' : ''}`} onClick={() => setFilter('flagged')}><Flag size={12} /> Flagged {flaggedCount}</button>}
-        <button className={`chip ${filter === 'mine' ? 'on' : ''}`} onClick={() => setFilter('mine')}>Involving me</button>
-        <button className={`chip ${filter === 'settle' ? 'on' : ''}`} onClick={() => setFilter('settle')}>Payments</button>
         {Object.entries(CATEGORIES).filter(([k]) => expenses.some((e) => e.category === k && e.type !== 'settlement')).map(([k, c]) => (
-          <button key={k} className={`chip ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>{c.emoji} {c.label.split(' ')[0]}</button>
+          <button key={k} className={`chip ${filter === k ? 'on' : ''}`} onClick={() => setFilter(k)}>{c.emoji} {k === 'flights' ? 'Travel' : c.label.split(' ')[0]}</button>
         ))}
+        {showExtraFilters && <>
+          {flaggedCount > 0 && <button className={`chip warn ${filter === 'flagged' ? 'on' : ''}`} onClick={() => setFilter('flagged')}><Flag size={12} /> Flagged {flaggedCount}</button>}
+          <button className={`chip ${filter === 'mine' ? 'on' : ''}`} onClick={() => setFilter('mine')}>Involving me</button>
+          <button className={`chip ${filter === 'settle' ? 'on' : ''}`} onClick={() => setFilter('settle')}>Payments</button>
+        </>}
       </div>
 
       <div className="timeline">
         {Object.entries(groups).map(([date, items]) => {
           const n = daysBetween(trip.startDate, date) + 1;
-          const dayTotal = items.filter((e) => e.type !== 'settlement' && !e.personal).reduce((a, e) => a + e.amount, 0);
+          const dayTotal = items.filter((e) => e.type !== 'settlement').reduce((sum, expense) => sum + expense.amount, 0);
           return (
             <section key={date} className="day">
               <div className="day-head">
                 <span className="day-dot" />
                 <div className="grow">
-                  <b>{n >= 1 && date <= trip.endDate ? `Day ${n}` : date < trip.startDate ? 'Pre-trip' : 'Post-trip'}</b>
+                  <b>{n >= 1 && date <= tripEndDate ? `Day ${n}` : date < trip.startDate ? 'Pre-trip' : 'Post-trip'}</b>
                   <small className="muted"> · {dayLabel(date)}</small>
                 </div>
                 <small className="muted">{money(dayTotal, trip.currency)}</small>
               </div>
-              {items.map((e, i) => <ExpenseRow key={e.id} e={e} trip={trip} byId={byId} me={me} onClick={e.type !== 'settlement' && canEditExpense(role) ? () => onOpen(e) : undefined} delay={i} />)}
+              {items.map((e, i) => <ExpenseRow key={e.id} e={e} trip={trip} byId={byId} me={me} payments={payments}
+                onSettle={canSettle && role ? (expense, debt) => onSettle(expense, debt) : undefined}
+                onClick={e.type !== 'settlement' && canEditExpense(role) ? () => onOpen(e) : undefined} delay={i} />)}
             </section>
           );
         })}
@@ -313,53 +361,70 @@ function Feed({ trip, expenses, byId, me, role, onOpen, onAdd, onImport }) {
   );
 }
 
-function ExpenseRow({ e, trip, byId, me, onClick, delay }) {
+function ExpenseRow({ e, trip, byId, me, payments = [], onClick, onSettle, delay }) {
   const cur = trip.currency;
   if (e.type === 'settlement') {
     return (
       <button className="exp-row settle" onClick={onClick} disabled={!onClick} style={{ animationDelay: `${delay * 30}ms` }}>
-        <span className="cat-emoji" style={{ background: '#00e0a433' }}>🤝</span>
+        <span className="cat-emoji settlement-emoji">🤝</span>
         <div className="grow"><b>{byId[e.paidBy]?.name} paid {byId[e.to]?.name}</b><small className="muted">Settlement{e.time && ` · ${prettyTime(e.time)}`}</small></div>
         <b className="pos">{money(e.amount, cur)}</b>
       </button>
     );
   }
   const cat = CATEGORIES[e.category] || CATEGORIES.other;
-  const myShare = me ? shareOf(e)[me.id] || 0 : 0;
   const contributions = paymentsOf(e);
   const payers = Object.entries(contributions);
   const summary = payers.length > 1
     ? payers.map(([id, amount]) => `${id === me?.id ? 'You' : (byId[id]?.name || 'Unknown member')} ${money(amount, cur)}`).join(', ')
     : payerNames(e, byId, me);
-  const myPaid = me ? contributions[me.id] || 0 : 0;
-  const net = myPaid - myShare;
+  const settlement = expenseSettlementProgress(trip.members, e, payments);
+  const remainingDebts = settlement?.remainingDebts || [];
+  const owed = remainingDebts.reduce((total, debt) => total + (debt.from === me?.id ? debt.amount : 0), 0);
+  const lent = remainingDebts.reduce((total, debt) => total + (debt.to === me?.id ? debt.amount : 0), 0);
+  const settleDebts = settlement?.availableDebts.filter((debt) =>
+    debt.from === me?.id && byId[debt.to]?.uid && trip.memberUids.includes(byId[debt.to].uid)
+  ) || [];
   return (
-    <button className={`exp-row ${e.flagged ? 'flagged' : ''} ${e.personal ? 'personal' : ''}`} onClick={onClick} disabled={!onClick} style={{ animationDelay: `${delay * 30}ms` }}>
-      <span className="cat-emoji" style={{ background: cat.color + '33' }}>{cat.emoji}</span>
-      <div className="grow">
-        <b className="ellipsis">{e.title}</b>
-        <small className="muted">
-          {e.time && `${prettyTime(e.time)} · `}{summary} paid{e.source === 'statement' && ' · 📄'}{e.personal && ' · personal'}
-          {e.flagged && <span className="flag-pill"><Flag size={10} /> {e.flagReasons?.[0] || 'Check'}</span>}
-        </small>
-      </div>
-      <div className="amt">
-        <b>{money(e.amount, cur)}</b>
-        {!e.personal && me && (net > 0.009
-          ? <small className="pos">you lent {money(net, cur)}</small>
-          : net < -0.009 && <small className="neg">you owe {money(-net, cur)}</small>)}
-      </div>
-    </button>
+    <div className="expense-entry">
+      <button className={`exp-row ${e.flagged ? 'flagged' : ''} ${e.personal ? 'personal' : ''}`} onClick={onClick} disabled={!onClick} style={{ animationDelay: `${delay * 30}ms` }}>
+        <span className="cat-emoji" style={{ background: cat.color + '33' }}>{cat.emoji}</span>
+        <div className="grow">
+          <b className="ellipsis">{e.title}</b>
+          <small className="muted">
+            {e.time && `${prettyTime(e.time)} · `}{summary} paid{e.source === 'statement' && ' · 📄'}{e.personal && ' · personal'}
+            {e.flagged && <span className="flag-pill"><Flag size={10} /> {e.flagReasons?.[0] || 'Check'}</span>}
+            {e.pendingSync && <span className="sync-pill">Pending sync</span>}
+          </small>
+        </div>
+        <div className="amt">
+          <b>{money(e.amount, cur)}</b>
+          {settlement && settlement.status !== 'not_applicable' && <small className={settlement.status === 'settled' ? 'pos' : 'muted'}>
+            {settlement.status === 'settled' ? 'Fully settled' : `${money(settlement.settledCents / 100, cur)} settled · ${money(settlement.remainingCents / 100, cur)} left`}
+            {settlement.pendingCents > 0 && ` · ${money(settlement.pendingCents / 100, cur)} pending`}
+          </small>}
+          {!e.personal && me && (owed > 0.009
+            ? <small className="neg">you owe {money(owed, cur)}</small>
+            : lent > 0.009 && <small className="pos">you lent {money(lent, cur)}</small>)}
+        </div>
+      </button>
+      {onSettle && settleDebts.map((debt) => <button key={`${debt.from}-${debt.to}`} className="expense-settle-action"
+        onClick={() => onSettle(e, debt)}>
+        Settle with {byId[debt.to].name} · {money(debt.amount, cur)}
+      </button>)}
+    </div>
   );
 }
 
 /* ---------------------------------- Balances ---------------------------------- */
-function Balances({ trip, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }) {
+function Balances({ trip, expenses, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }) {
   const cur = trip.currency;
   const max = Math.max(...Object.values(bal.net).map(Math.abs), 1);
   const [draft, setDraft] = useState(null);
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
+  const [reverseDraft, setReverseDraft] = useState(null);
+  const [reverseReason, setReverseReason] = useState('');
   const submit = async (event) => {
     event.preventDefault();
     setBusy(true);
@@ -374,7 +439,7 @@ function Balances({ trip, bal, debts, byId, me, user, payments, paymentsLoaded, 
   return (
     <>
       <h3 className="section-title balance-title">Who owes whom</h3>
-      <p className="muted small balance-notice">Recorded payments affect balances only after the recipient confirms receiving them.</p>
+      <p className="muted small balance-notice">Payments affect balances only after recipient confirmation. General trip payments adjust the trip-wide balance, not individual expense rows; use an expense's Settle button to link a payment to it.</p>
       {!paymentsLoaded && <p className="muted small balance-notice">Loading payments; balances may be incomplete.</p>}
       {paymentError && <p className="error balance-notice">Payments could not be loaded: {paymentError}. Balances may be incomplete.</p>}
       {draft && <form className="card glass stack" onSubmit={submit}>
@@ -408,17 +473,57 @@ function Balances({ trip, bal, debts, byId, me, user, payments, paymentsLoaded, 
 
       {payments.length > 0 && <>
         <h3 className="section-title">Payment requests</h3>
-        <div className="card glass stack">{payments.map((payment) => <div key={payment.id} className="stack">
-          <span>{byId[payment.paidBy]?.name || 'Unknown'} → {byId[payment.to]?.name || 'Unknown'} · {money(payment.amount, cur)} · {payment.status}</span>
-          {payment.status === 'pending' && payment.recipientUid === user.uid && !readOnly && <div className="row gap">
-            {[true, false].map((confirmed) => <button key={String(confirmed)} className={`btn ${confirmed ? 'primary' : 'ghost'}`} disabled={busy} onClick={async () => {
-              setBusy(true);
-              try { await reviewPayment(trip.id, payment.id, user.uid, confirmed); toast(confirmed ? 'Payment confirmed' : 'Payment rejected'); }
-              catch (error) { toast(error.message, 'err'); }
-              finally { setBusy(false); }
-            }}>{confirmed ? 'Confirm received' : 'Reject'}</button>)}
-          </div>}
-        </div>)}</div>
+        <div className="card glass stack payment-request-list">{payments.map((payment) => {
+          const expenseTitle = expenses.find((expense) => expense.id === payment.expenseId)?.title || 'Expense';
+          const statusClass = payment.status === 'pending' ? 'pending'
+            : payment.status === 'confirmed' ? 'confirmed' : 'inactive';
+          return (
+            <div key={payment.id} className="payment-request">
+              <div className="payment-request-head">
+                <div className="payment-request-title">
+                  <small>{payment.kind === 'expense_settlement' ? 'Expense settlement' : 'Trip payment'}</small>
+                  <b>{payment.kind === 'expense_settlement' ? expenseTitle : 'General trip payment'}</b>
+                </div>
+                <span className={`payment-status ${statusClass}`}>{payment.status}</span>
+              </div>
+              <div className="payment-request-meta">
+                <span>{byId[payment.paidBy]?.name || 'Unknown'} → {byId[payment.to]?.name || 'Unknown'}</span>
+                <b>{money(payment.amount, cur)}</b>
+              </div>
+              {payment.status === 'pending' && payment.recipientUid === user.uid && !readOnly && <div className="row gap payment-request-actions">
+                {[true, false].map((confirmed) => <button key={String(confirmed)} className={`btn ${confirmed ? 'primary' : 'ghost'}`} disabled={busy} onClick={async () => {
+                  setBusy(true);
+                  try { await reviewPayment(trip.id, payment.id, user.uid, confirmed); toast(confirmed ? 'Payment confirmed' : 'Payment rejected'); }
+                  catch (error) { toast(error.message, 'err'); }
+                  finally { setBusy(false); }
+                }}>{confirmed ? 'Confirm received' : 'Reject'}</button>)}
+              </div>}
+              {payment.kind === 'expense_settlement' && payment.status === 'confirmed'
+                && (payment.payerUid === user.uid || payment.recipientUid === user.uid) && !readOnly
+                && (reverseDraft === payment.id
+                  ? <form className="stack" onSubmit={async (event) => {
+                    event.preventDefault();
+                    if (!reverseReason.trim()) return toast('Add a reason for reversing this payment.', 'err');
+                    setBusy(true);
+                    try {
+                      await reversePayment(trip.id, payment.id, user.uid, reverseReason);
+                      toast('Payment reversed');
+                      setReverseDraft(null);
+                      setReverseReason('');
+                    } catch (error) { toast(error.message, 'err'); }
+                    finally { setBusy(false); }
+                  }}>
+                    <input className="input" aria-label="Reason for reversal" placeholder="Reason for reversal" value={reverseReason}
+                      onChange={(event) => setReverseReason(event.target.value)} maxLength={200} required />
+                    <div className="row gap">
+                      <button className="btn danger" disabled={busy}>Reverse payment</button>
+                      <button type="button" className="btn ghost" disabled={busy} onClick={() => { setReverseDraft(null); setReverseReason(''); }}>Cancel</button>
+                    </div>
+                  </form>
+                  : <button type="button" className="btn ghost" disabled={busy} onClick={() => setReverseDraft(payment.id)}>Reverse settlement</button>)}
+            </div>
+          );
+        })}</div>
       </>}
 
       <h3 className="section-title">Net balances</h3>
@@ -471,15 +576,14 @@ function SpendingTotals({ trip, bal, me }) {
   );
 }
 
-function Insights({ trip, spends, bal, byId, total, me }) {
+function Insights({ trip, spends, bal, byId, me }) {
   const cur = trip.currency;
-  const shared = spends.filter((e) => !e.personal);
   if (!spends.length) return <Empty emoji="📊" title="No data yet" text="Insights appear once you add expenses." />;
-  if (!shared.length) return <div className="stack"><SpendingTotals {...{ trip, bal, me }} /><Empty emoji="📊" title="No shared expenses yet" text="More insights appear when you add shared expenses." /></div>;
 
-  const byCat = Object.entries(shared.reduce((a, e) => { a[e.category] = (a[e.category] || 0) + e.amount; return a; }, {}))
+  const trackedTotal = spends.reduce((sum, expense) => sum + expense.amount, 0);
+  const byCat = Object.entries(spends.reduce((a, e) => { a[e.category] = (a[e.category] || 0) + e.amount; return a; }, {}))
     .map(([k, v]) => ({ key: k, value: v, color: (CATEGORIES[k] || CATEGORIES.other).color })).sort((a, b) => b.value - a.value);
-  const top = [...shared].sort((a, b) => b.amount - a.amount).slice(0, 5);
+  const top = [...spends].sort((a, b) => b.amount - a.amount).slice(0, 5);
   const heads = trip.members.length;
   const personal = spends.filter((e) => e.personal).reduce((a, e) => a + e.amount, 0);
 
@@ -487,18 +591,18 @@ function Insights({ trip, spends, bal, byId, total, me }) {
     <div className="stack">
       <SpendingTotals {...{ trip, bal, me }} />
       <div className="stat-grid">
-        <div className="stat"><small>Per person</small><b>{money(total / heads, cur)}</b></div>
-        <div className="stat"><small>Expenses</small><b>{shared.length}</b></div>
+        <div className="stat"><small>Per person</small><b>{money(trackedTotal / heads, cur)}</b></div>
+        <div className="stat"><small>Expenses</small><b>{spends.length}</b></div>
         <div className="stat"><small>Personal tracked</small><b>{money(personal, cur)}</b></div>
       </div>
 
       <div className="card glass">
         <h3>Where the money went</h3>
         <div className="donut-wrap">
-          <Donut data={byCat} center={<><small>Total</small><b>{money(total, cur)}</b></>} />
+          <Donut data={byCat} center={<><small>Total</small><b>{money(trackedTotal, cur)}</b></>} />
           <div className="legend">
             {byCat.map((c) => (
-              <div key={c.key}><i style={{ background: c.color }} />{CATEGORIES[c.key]?.emoji} {CATEGORIES[c.key]?.label}<b>{Math.round((c.value / total) * 100)}%</b></div>
+              <div key={c.key}><i style={{ background: c.color }} />{CATEGORIES[c.key]?.emoji} {CATEGORIES[c.key]?.label}<b>{Math.round((c.value / trackedTotal) * 100)}%</b></div>
             ))}
           </div>
         </div>
@@ -536,6 +640,8 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
   const [transferGuestId, setTransferGuestId] = useState(null);
   const [transferTargetId, setTransferTargetId] = useState('');
   const [confirmTransfer, setConfirmTransfer] = useState(false);
+  const [inviteQr, setInviteQr] = useState('');
+  const [inviteQrError, setInviteQrError] = useState('');
   const memberActionTrigger = useRef(null);
   const transferTrigger = useRef(null);
   const profileTrigger = useRef(null);
@@ -559,6 +665,15 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
     if (demo || !canManageTrip(role) || readOnly) return undefined;
     return watchJoinRequests(trip.id, setRequests, (error) => setRequestError(error.message));
   }, [demo, role, readOnly, trip.id]);
+  useEffect(() => {
+    let active = true;
+    if (!trip.joinCode) { setInviteQr(''); return () => { active = false; }; }
+    const url = `${location.origin}/join/${trip.joinCode}`;
+    QRCode.toDataURL(url, { width: 320, margin: 2, color: { dark: '#151c24', light: '#ffffff' } })
+      .then((dataUrl) => { if (active) { setInviteQr(dataUrl); setInviteQrError(''); } })
+      .catch((error) => { if (active) { setInviteQr(''); setInviteQrError(`Could not create invite QR: ${error.message}`); } });
+    return () => { active = false; };
+  }, [trip.joinCode]);
   const closeMemberActions = () => {
     setSelectedMemberId(null);
     setPendingMemberAction(null);
@@ -594,6 +709,23 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
       if (await shareTripInvite(await ensureInvite(trip)) === 'copied') toast('Invite copied 📋');
     } catch (err) {
       if (err.name !== 'AbortError') toast(err.message, 'err');
+    }
+  };
+
+  const shareQr = async () => {
+    try {
+      const invitedTrip = await ensureInvite(trip);
+      const dataUrl = inviteQr || await QRCode.toDataURL(`${location.origin}/join/${invitedTrip.joinCode}`, { width: 320, margin: 2 });
+      const response = await fetch(dataUrl);
+      const file = new File([await response.blob()], `${trip.name.replace(/[^\w-]+/g, '-')}-invite.png`, { type: 'image/png' });
+      if (navigator.share && navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ title: `${trip.name} invitation`, text: `Scan this QR code to join ${trip.name} on TripSplit.`, files: [file] });
+      } else {
+        const result = await shareTripInvite(invitedTrip);
+        toast(result === 'copied' ? 'QR image sharing is unavailable; invite link copied 📋' : 'Invite link shared');
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError') toast(error.message || 'Could not share the invite QR.', 'err');
     }
   };
 
@@ -658,6 +790,17 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
             } catch (error) { toast(error.message, 'err'); }
           }}><Copy size={18} /></button>
         </div>
+        {inviteQrError && <p className="error">{inviteQrError}</p>}
+        {inviteQr && (
+          <div className="invite-qr-wrap">
+            <img className="invite-qr" src={inviteQr} alt={`Scan to join ${trip.name}`} />
+            <small className="muted">Scan to open the secure TripSplit invitation.</small>
+            <div className="row gap">
+              <a className="btn ghost block" href={inviteQr} download={`${trip.name.replace(/[^\w-]+/g, '-')}-invite.png`}><Download size={17} /> Download QR</a>
+              <button type="button" className="btn ghost block" onClick={shareQr}><Share2 size={17} /> Share QR</button>
+            </div>
+          </div>
+        )}
       </div>}
 
       {!demo && canManage && !readOnly && <div className="card glass stack">
@@ -728,7 +871,7 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
         </form>}
       </div>
 
-      <ProfileSheet open={Boolean(me && editProfile)} onClose={() => { setEditProfile(false); profileTrigger.current?.focus(); }} />
+      <ProfileSheet open={Boolean(me && editProfile)} trip={trip} onClose={() => { setEditProfile(false); profileTrigger.current?.focus(); }} />
 
       <Sheet open={Boolean(transferGuestId)} onClose={closeTransfer} title={confirmTransfer ? 'Confirm reassignment' : 'Reassign guest transactions'} closeDisabled={busyMember}>
         {confirmTransfer && transferGuest && transferTarget ? <ActionConfirmation

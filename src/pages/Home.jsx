@@ -1,25 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell } from 'lucide-react';
+import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell, Users, Check, Camera } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchJoinRequests, watchTripActivity } from '../lib/db';
 import { tripBg, prettyDate, daysBetween, todayISO, haptic, money, TRIP_CARD_HEIGHT } from '../lib/format';
 import { canManageTrip, tripIsReadOnly, tripRole } from '../lib/permissions';
 import { balanceNoticeKey, loadViewedBalances, saveViewedBalance, tripAttention } from '../lib/tripAttention';
 import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus, unreadActivity } from '../lib/tripActivity';
-import { shareTripInvite } from '../lib/shareTrip';
+import { inviteCodeFromQrPayload, shareTripInvite } from '../lib/shareTrip';
 import { ActionConfirmation, Sheet, Empty, useToast, Avatar, ThemeToggle, VersionTag, AppFooter } from '../components/ui';
 import { useExpenseDrafts } from '../components/ExpenseSync';
 import TripForm from '../components/TripForm';
 import ProfileSheet from '../components/ProfileSheet';
+import { effectiveEndDate } from '../lib/tripDates';
 
 function tripStatus(t) {
   const today = todayISO();
+  const endDate = effectiveEndDate(t);
   if (today < t.startDate) {
     const d = daysBetween(today, t.startDate);
     return { label: d === 1 ? 'Tomorrow!' : `In ${d} days`, cls: 'soon' };
   }
-  if (today > t.endDate) return { label: 'Completed', cls: 'done' };
+  if (today > endDate) return { label: 'Completed', cls: 'done' };
   return { label: `Day ${daysBetween(t.startDate, today) + 1} · Live`, cls: 'live' };
 }
 
@@ -150,7 +152,7 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   </div>;
 
   return (
-    <div className={`trip-card ${trip.cover ? 'has-cover' : ''}`} style={{ height: TRIP_CARD_HEIGHT, background: tripBg(trip, { lightCoverOverlay: true }), animationDelay: `${index * 60}ms` }}>
+    <div className={`trip-card ${trip.cover ? 'has-cover' : ''}`} style={{ height: TRIP_CARD_HEIGHT, background: tripBg(trip, { lightCoverOverlay: true }), backgroundClip: 'padding-box', animationDelay: `${index * 60}ms` }}>
       <Link to={`/trip/${trip.id}`} className="trip-card-link"
         onContextMenu={(event) => event.preventDefault()}
         onPointerDown={startPress} onPointerMove={movePress} onPointerUp={endPress} onPointerCancel={endPress}
@@ -162,12 +164,13 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
         }}>
         <div className="trip-card-top">
           <span className="trip-emoji">{trip.emoji}</span>
-          <span className={`status ${status.cls}`}>{status.label}</span>
+          <span className={`status ${status.cls}`}>{status.cls === 'done' && <Check size={14} aria-hidden="true" />}{status.label}</span>
         </div>
         <div className="trip-card-summary">
           <h3>{trip.name}</h3>
           <div className="trip-meta">
-            <span><Calendar size={14} /> {prettyDate(trip.startDate)} – {prettyDate(trip.endDate)}</span>
+            <span><Calendar size={14} /> {prettyDate(trip.startDate)} – {prettyDate(effectiveEndDate(trip))}</span>
+            <span><Users size={14} /> {trip.members.length} {trip.members.length === 1 ? 'member' : 'members'}</span>
           </div>
         </div>
         <div className="trip-card-footer">
@@ -191,6 +194,10 @@ export default function Home() {
   const [trips, setTrips] = useState(null);
   const [sheet, setSheet] = useState(null);
   const [code, setCode] = useState('');
+  const [qrScanning, setQrScanning] = useState(false);
+  const [qrError, setQrError] = useState('');
+  const scannerRef = useRef(null);
+  const scannerHandledRef = useRef(false);
   const [selectedTripId, setSelectedTripId] = useState(null);
   const [busyAction, setBusyAction] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -207,6 +214,57 @@ export default function Home() {
   const openingTouch = useRef(false);
 
   const onSummary = useCallback((id, summary) => setSummaries((current) => ({ ...current, [id]: summary })), []);
+  useEffect(() => {
+    if (!qrScanning) return undefined;
+    let active = true;
+    scannerHandledRef.current = false;
+    let scanner;
+    const start = async () => {
+      try {
+        const { Html5Qrcode } = await import('html5-qrcode');
+        if (!active) return;
+        scanner = new Html5Qrcode('join-qr-reader');
+        scannerRef.current = scanner;
+        await scanner.start(
+          { facingMode: { ideal: 'environment' } },
+          { fps: 10, qrbox: { width: 240, height: 240 } },
+          (payload) => {
+            if (scannerHandledRef.current) return;
+            const inviteCode = inviteCodeFromQrPayload(payload);
+            if (!inviteCode) {
+              setQrError('That QR code is not a valid TripSplit invitation.');
+              return;
+            }
+            scannerHandledRef.current = true;
+            setQrScanning(false);
+            setSheet(null);
+            nav(`/join/${inviteCode}`);
+          }
+        );
+        if (!active && scanner.isScanning) {
+          await scanner.stop();
+          scanner.clear();
+        }
+      } catch (error) {
+        if (active) {
+          setQrError(error.message || 'Could not start the camera. Check camera permission and try again.');
+          setQrScanning(false);
+        }
+      }
+    };
+    start();
+    return () => {
+      active = false;
+      scannerHandledRef.current = false;
+      if (scannerRef.current === scanner) scannerRef.current = null;
+      if (scanner) {
+        const stop = scanner.isScanning ? scanner.stop() : Promise.resolve();
+        stop.then(() => scanner.clear()).catch((error) => {
+          console.error('Could not stop the invite QR scanner:', error);
+        });
+      }
+    };
+  }, [qrScanning, nav]);
   useEffect(() => watchMyTrips(user.uid, setTrips), [user.uid]);
   useEffect(() => {
     if (sheet !== 'tripActions') return;
@@ -214,7 +272,6 @@ export default function Home() {
     document.addEventListener('pointerdown', newPress, true);
     return () => document.removeEventListener('pointerdown', newPress, true);
   }, [sheet]);
-
   const selectedTrip = trips?.find((t) => t.id === selectedTripId);
   const role = tripIsReadOnly(selectedTrip) ? null : tripRole(selectedTrip, user.uid);
   const canManage = canManageTrip(role);
@@ -327,8 +384,12 @@ export default function Home() {
       <header className="top">
         <div>
           <p className="muted small">{greet},</p>
-          <h1 className="hello">{first} 👋</h1>
-          <button ref={profileTrigger} type="button" className="link small profile-link" onClick={() => setSheet('profile')}>View profile</button>
+          <h1 className="hello">{first}</h1>
+          <span className="hello-wave" aria-hidden="true">👋</span>
+          <button ref={profileTrigger} type="button" className="link small profile-link" onClick={() => setSheet('profile')}>
+            <Avatar member={{ id: user.uid, name: first || 'Traveller', photo: user.photoURL }} size={28} />
+            <span>View profile</span>
+          </button>
         </div>
         <div className="row gap">
           <VersionTag />
@@ -341,11 +402,20 @@ export default function Home() {
       </header>
 
       <div className="quick-row">
-        <button className="quick" onClick={() => { haptic(); setSheet('new'); }}><span className="quick-icon"><Plus size={21} /></span><span>New trip</span></button>
-        <button className="quick alt" onClick={() => { haptic(); setSheet('join'); }}><span className="quick-icon"><Ticket size={21} /></span><span>Join trip</span></button>
+        <button className="quick" onClick={() => { haptic(); setSheet('new'); }}>
+          <span className="quick-icon"><Plus size={26} /></span>
+          <span className="quick-copy"><strong>New trip</strong><small>Plan a new adventure</small></span>
+        </button>
+        <button className="quick alt" onClick={() => { haptic(); setSheet('join'); }}>
+          <span className="quick-icon"><Ticket size={26} /></span>
+          <span className="quick-copy"><strong>Join trip</strong><small>Be a part of group</small></span>
+        </button>
       </div>
 
-      <h2 className="section-title">Your trips</h2>
+      <div className="section-heading">
+        <h2 className="section-title">Your trips</h2>
+        <span>{activeTrips.length} {activeTrips.length === 1 ? 'trip' : 'trips'}</span>
+      </div>
       {trips === null && <div className="skeleton-list" role="status" aria-label="Loading trips"><div /><div /></div>}
       {trips?.length === 0 && (
         <Empty emoji="🧳" title="No trips yet" text="Create a trip and invite your crew, or join one with a code."
@@ -412,20 +482,25 @@ export default function Home() {
         </div>
       </Sheet>
 
-      <Sheet open={sheet === 'new'} onClose={() => setSheet(null)} title="New trip ✨" tall>
+      <Sheet open={sheet === 'new'} onClose={() => setSheet(null)} title="New trip" tall>
         <TripForm withFriends onSubmit={async (data, friends) => {
           const id = await createTrip(user, data, friends);
-          toast('Trip created 🎉');
+          toast('Trip created');
           nav(`/trip/${id}`);
         }} />
       </Sheet>
 
-      <Sheet open={sheet === 'join'} onClose={() => setSheet(null)} title="Join a trip 🎟️">
+      <Sheet open={sheet === 'join'} onClose={() => { setQrScanning(false); setSheet(null); }} title="Join a trip 🎟️">
         <form className="stack" onSubmit={(e) => { e.preventDefault(); if (code.trim()) nav(`/join/${code.trim().toUpperCase()}`); }}>
           <p className="muted">{demo ? 'Enter a local demo invite code.' : 'Enter a six-character code. The trip owner or an admin will approve your request.'}</p>
           <input className="input code-input" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} minLength={6} maxLength={6} required placeholder="Invite code" autoCapitalize="characters" />
           <button className="btn primary block">Find trip</button>
         </form>
+        <button type="button" className="btn ghost block" disabled={qrScanning} onClick={() => { setQrError(''); setQrScanning(true); }}>
+          <Camera size={18} /> {qrScanning ? 'Starting camera…' : 'Scan invitation QR'}
+        </button>
+        {qrScanning && <div id="join-qr-reader" className="join-qr-reader" aria-label="Camera QR scanner" />}
+        {qrError && <p className="error" role="alert">{qrError}</p>}
       </Sheet>
 
       <Sheet open={sheet === 'tripActions' && Boolean(selectedTrip)} onClose={closeActions} title={selectedTrip?.name || 'Trip actions'} autoFocusClose>
@@ -439,7 +514,7 @@ export default function Home() {
 
       <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canManage} onClose={closeActions} title="Edit trip ✏️">
         {selectedTrip && canManage && <TripForm
-          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDate, budget: selectedTrip.budget || '' }}
+          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => {
             if (!canManageTrip(tripRole(selectedTrip, user.uid))) return toast('Your trip permissions have changed', 'err');
             setBusyAction(true);

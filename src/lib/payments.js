@@ -5,7 +5,8 @@ export function paymentsOf(expense) {
 
 export function confirmedSettlements(payments) {
   return payments.filter((payment) => payment.status === 'confirmed').map((payment) => ({
-    ...payment, id: `payment-${payment.id}`, type: 'settlement', title: 'Settlement', category: 'other', splits: {}
+    ...payment, id: `payment-${payment.id}`, type: 'settlement', title: 'Settlement', category: 'other', splits: {},
+    expenseId: payment.expenseId || null
   }));
 }
 

@@ -6,7 +6,7 @@ export const getThemePref = () => localStorage.getItem(KEY) || 'system';
 export function applyTheme(pref = getThemePref()) {
   const mode = pref === 'system' ? (media.matches ? 'light' : 'dark') : pref;
   document.documentElement.dataset.theme = mode;
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'light' ? '#f6f4ff' : '#0b0820');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', mode === 'light' ? '#f4f6f8' : '#0b0f14');
   return mode;
 }
 

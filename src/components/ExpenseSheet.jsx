@@ -6,6 +6,7 @@ import { money, todayISO, nowTime, haptic } from '../lib/format';
 import { exactSplitsMatch, validatePayerAmounts } from '../lib/payments';
 import { formatCurrencyInput } from '../lib/currencyInput';
 import { calendarDate } from '../lib/calendar';
+import { effectiveEndDate } from '../lib/tripDates';
 import CurrencyInput from './CurrencyInput';
 import DatePicker from './DatePicker';
 import TimePicker from './TimePicker';
@@ -16,7 +17,7 @@ export default function ExpenseSheet({ open, onClose, trip, me, uid, expense, pr
   const close = (result) => { setConfirmingDelete(false); onClose(result); };
   return (
     <Sheet open={open} onClose={close} tall
-      title={confirmingDelete && canDelete ? 'Delete expense' : expense ? 'Edit' : (preset?.type === 'settlement' ? 'Record payment 💸' : 'Add expense 🧾')}>
+      title={confirmingDelete && canDelete ? 'Delete expense' : expense ? 'Edit' : (preset?.type === 'settlement' ? 'Record payment' : 'Add expense')}>
       {open && <ExpenseForm key={expense?.id || 'new'} {...{ trip, me, uid, expense, preset, canDelete, confirmingDelete, setConfirmingDelete }} onClose={close} />}
     </Sheet>
   );
@@ -321,6 +322,6 @@ function MemberPick({ label, members, value, onChange }) {
 function clampToday(trip) {
   const t = todayISO();
   if (t < trip.startDate) return trip.startDate;
-  if (t > trip.endDate) return trip.endDate;
+  if (t > effectiveEndDate(trip)) return effectiveEndDate(trip);
   return t;
 }

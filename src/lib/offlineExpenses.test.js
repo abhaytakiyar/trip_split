@@ -39,3 +39,22 @@ test('overlay handles draft deletes and expenses without dates', () => {
   const drafts = [{ tripId: 'trip', expenseId: 'remove', action: 'delete', status: 'pending' }];
   assert.deepEqual(overlayExpenseDrafts(expenses, drafts, 'trip'), [{ id: 'missing-date' }]);
 });
+
+test('unsynced creates stay under their expense date rather than moving to the top', () => {
+  const expenses = [
+    { id: 'old', date: '2024-01-01', time: '10:00' },
+    { id: 'latest', date: '2024-01-03', time: '12:00' }
+  ];
+  const drafts = [{
+    tripId: 'trip',
+    expenseId: 'unsynced',
+    action: 'create',
+    status: 'pending',
+    data: { date: '2024-01-02', time: '18:00', title: 'Unsynced lunch' }
+  }];
+  assert.deepEqual(overlayExpenseDrafts(expenses, drafts, 'trip'), [
+    { id: 'latest', date: '2024-01-03', time: '12:00' },
+    { id: 'unsynced', date: '2024-01-02', time: '18:00', title: 'Unsynced lunch', pendingSync: true },
+    { id: 'old', date: '2024-01-01', time: '10:00' }
+  ]);
+});

@@ -1,5 +1,5 @@
 export const CURRENCIES = ['INR', 'USD', 'EUR', 'GBP', 'AED', 'THB', 'SGD', 'JPY', 'AUD', 'IDR', 'VND', 'LKR', 'NPR'];
-export const TRIP_CARD_HEIGHT = 224;
+export const TRIP_CARD_HEIGHT = 240;
 
 export function money(n, currency = 'INR') {
   const amount = Math.abs(n || 0) < 0.005 ? 0 : n;
@@ -32,7 +32,7 @@ export function daysBetween(a, b) {
 export const initials = (name = '?') =>
   name.split(/\s+/).filter(Boolean).slice(0, 2).map((s) => s[0].toUpperCase()).join('') || '?';
 
-const AVATAR_COLORS = ['#ff4d8d', '#7c5cff', '#00d4ff', '#00e0a4', '#ffb020', '#ff6b3d', '#c04dff', '#3dd6ff'];
+const AVATAR_COLORS = ['#805d68', '#554f8a', '#356b70', '#36735b', '#826640', '#8b594d', '#70527a', '#45667c'];
 export function colorFor(id = '') {
   let h = 0;
   for (const c of id) h = (h * 31 + c.charCodeAt(0)) >>> 0;
@@ -40,16 +40,16 @@ export function colorFor(id = '') {
 }
 
 export const THEMES = [
-  'linear-gradient(135deg,#ff4d8d,#7c5cff)',
-  'linear-gradient(135deg,#00d4ff,#7c5cff)',
-  'linear-gradient(135deg,#00e0a4,#00a3ff)',
-  'linear-gradient(135deg,#ffb020,#ff4d8d)',
-  'linear-gradient(135deg,#ff6b3d,#c04dff)',
-  'linear-gradient(135deg,#3dd6ff,#00e0a4)'
+  'linear-gradient(135deg,#5b5385,#32364c)',
+  'linear-gradient(135deg,#36586b,#343c50)',
+  'linear-gradient(135deg,#37645e,#303f4b)',
+  'linear-gradient(135deg,#695539,#4b4045)',
+  'linear-gradient(135deg,#624541,#403b49)',
+  'linear-gradient(135deg,#34585c,#344a4b)'
 ];
 
 export const tripBg = (t, { lightCoverOverlay = false } = {}) => (t.cover
-  ? `${lightCoverOverlay ? 'var(--cover-photo-overlay)' : 'linear-gradient(180deg, rgba(11,8,32,.15), rgba(11,8,32,.8))'}, url(${t.cover}) center/cover`
+  ? `${lightCoverOverlay ? 'var(--cover-photo-overlay)' : 'linear-gradient(180deg, rgba(11,15,20,.2), rgba(11,15,20,.82))'}, url(${t.cover}) center/cover`
   : THEMES[t.theme || 0]);
 
 export const nowTime = () => new Date().toTimeString().slice(0, 5);

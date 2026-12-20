@@ -10,7 +10,7 @@ const EMOJIS = ['🏝️', '🏔️', '🏕️', '🌆', '🚗', '🏖️', '�
 
 export default function TripForm({ initial, withFriends, onSubmit, submitLabel = 'Create trip' }) {
   const [t, setT] = useState(() => initial || {
-    name: '', emoji: '🏝️', theme: 0, currency: 'INR', startDate: todayISO(), endDate: todayISO(), budget: ''
+    name: '', emoji: '🏝️', theme: 0, currency: 'INR', startDate: todayISO(), endDate: '', endDateAuto: true, budget: ''
   });
   const [friends, setFriends] = useState([]);
   const [friend, setFriend] = useState('');
@@ -19,8 +19,8 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
   const [cropSrc, setCropSrc] = useState(null);
   const set = (k, v) => setT((p) => ({ ...p, [k]: v }));
   const startError = calendarDate(t.startDate) ? '' : 'Choose a start date.';
-  const endError = !calendarDate(t.endDate) ? 'Choose an end date.'
-    : !startError && t.endDate < t.startDate ? 'End date cannot be before start date.' : '';
+  const endError = t.endDate && !calendarDate(t.endDate) ? 'Choose a valid end date.'
+    : t.endDate && !startError && t.endDate < t.startDate ? 'End date cannot be before start date.' : '';
   const previewDates = [t.startDate, t.endDate].filter(calendarDate).map((date) => prettyDate(date)).join(' – ');
 
   const closeCropper = () => {
@@ -40,7 +40,13 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
     setBusy(true);
     setError('');
     try {
-      const data = { ...t, name: t.name.trim(), budget: Number(t.budget) || 0 };
+      const data = {
+        ...t,
+        name: t.name.trim(),
+        budget: Number(t.budget) || 0,
+        endDate: t.endDate || '',
+        endDateAuto: t.endDate ? false : true
+      };
       const crew = friend.trim() ? [...friends, friend.trim()] : friends;
       if (withFriends) checkMemberLimit(crew.length + 1);
       await onSubmit(data, crew);
@@ -101,7 +107,7 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
       </div>
       <div className="grid2">
         <DatePicker label="Starts" value={t.startDate} onChange={(value) => set('startDate', value)} required error={startError} />
-        <DatePicker label="Ends" value={t.endDate} min={t.startDate} onChange={(value) => set('endDate', value)} required error={endError} />
+        <DatePicker label="Ends (optional)" value={t.endDate} min={t.startDate} onChange={(value) => set('endDate', value)} error={endError} />
       </div>
       <div className="grid2">
         <label className="field"><span>Currency</span>

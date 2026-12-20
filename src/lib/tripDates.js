@@ -8,6 +8,20 @@ export function isoDate(value) {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === text ? text : null;
 }
 
+export function effectiveEndDate(trip) {
+  return isoDate(trip?.endDate) || isoDate(trip?.startDate) || '';
+}
+
+export function autoEndDateUpdate(trip, expenses) {
+  if (!trip || trip.endDateAuto !== true) return null;
+  const dates = expenses
+    .filter((expense) => !expense.deleted && expense.type !== 'settlement')
+    .map((expense) => isoDate(expense.date))
+    .filter(Boolean);
+  const endDate = dates.length ? dates.sort().at(-1) : (isoDate(trip.startDate) || '');
+  return endDate && endDate !== trip.endDate ? { endDate } : null;
+}
+
 export function splitwiseDateUpdates(trip, range, uid) {
   const role = tripRole(trip, uid);
   if (!role) throw new Error('You are no longer an active trip member.');
@@ -17,6 +31,7 @@ export function splitwiseDateUpdates(trip, range, uid) {
   const updates = {};
   if (range.startDate !== trip.startDate) updates.startDate = range.startDate;
   if (range.endDate !== trip.endDate) updates.endDate = range.endDate;
+  updates.endDateAuto = false;
   if (Object.keys(updates).length && !canManageTrip(role)) {
     throw new Error('Only trip owners and admins can change trip dates to match the Splitwise file.');
   }

@@ -2,13 +2,14 @@
   "app": "TripSplit",
   "routes": [
     { "path": "/login", "source": "src/pages/Login.jsx", "screens": ["login", "email-login"] },
-    { "path": "/", "source": "src/pages/Home.jsx", "screens": ["home", "notifications", "new-trip", "join-trip", "sign-out-confirm", "trip-actions"] },
-    { "path": "/trip/:id", "source": "src/pages/Trip.jsx", "screens": ["timeline", "balances", "insights", "crew", "edit-trip", "trip-settings", "reassign-guest", "member-actions"] },
+    { "path": "/", "source": "src/pages/Home.jsx", "screens": ["home-mobile", "home-desktop", "home-empty", "notifications", "new-trip", "join-trip", "sign-out-confirm", "trip-actions"] },
+    { "path": "/trip/:id", "source": "src/pages/Trip.jsx", "screens": ["timeline", "balances", "insights", "crew", "edit-trip", "trip-settings", "delete-trip", "leave-blocked", "reassign-guest", "reassign-confirmation", "member-actions", "remove-member-blocked", "remove-member-confirmation", "transfer-ownership-confirmation", "individual-expense-settlement", "trip-unavailable"] },
     { "path": "/join/:code", "source": "src/pages/Join.jsx", "screens": ["short-code-request", "join-request-status", "private-link-preview", "join-confirmation", "invalid-link"] }
   ],
   "sheets": [
     { "id": "profile", "source": "src/components/ProfileSheet.jsx", "states": ["view", "edit"] },
-    { "id": "expense", "source": "src/components/ExpenseSheet.jsx", "states": ["add", "edit", "delete-confirmation", "settlement"] },
+    { "id": "expense", "source": "src/components/ExpenseSheet.jsx", "states": ["add", "edit", "delete-confirmation"] },
+    { "id": "expense-settlement", "source": "src/components/ExpenseSettlementSheet.jsx", "states": ["individual-expense-settlement"] },
     { "id": "import", "source": "src/components/ImportSheet.jsx", "states": ["bank-statement", "splitwise"] },
     { "id": "splitwise", "source": "src/components/SplitwiseImporter.jsx", "states": ["export", "member-mapping", "screenshot-matching", "review-matched", "review-skipped"] },
     { "id": "pay", "source": "src/components/PaySheet.jsx", "states": ["record-payment"] },
@@ -20,6 +21,14 @@
     { "id": "date-picker", "source": "src/components/DatePicker.jsx", "states": ["calendar"] },
     { "id": "time-picker", "source": "src/components/TimePicker.jsx", "states": ["hour-minute-period"] },
     { "id": "cover-cropper", "source": "src/components/CoverCropper.jsx", "states": ["crop", "zoom", "reset"] }
+  ],
+  "captureLimitations": [
+    "Update-ready banner requires a service-worker update event unavailable in the local demo session.",
+    "Expense sync states require Firebase configuration and cannot be reached in local demo mode.",
+    "Feedback compose and submitted states are unavailable in demo mode.",
+    "Join-request and private-link approval states require the Firebase-backed invitation flow.",
+    "Leave confirmation is blocked because the demo member has an unsettled balance; the blocked state is captured.",
+    "First-time welcome, all cover-cropper variants, record-payment, and every role-change combination are not captured."
   ],
   "capturedScreenshots": [
     "01-trip-timeline.png",
@@ -40,6 +49,7 @@
     "16-reassign-guest.png",
     "17-date-picker.png",
     "18-time-picker.png",
+    "19-individual-settlement.png",
     "20-login.png",
     "21-login-email.png",
     "22-join-invalid.png",
@@ -47,7 +57,7 @@
     "24-splitwise-screenshots.png",
     "25-splitwise-review.png",
     "26-edit-trip-cover.png",
-    "27-remove-member-confirm.png",
+    "27-remove-member-blocked.png",
     "28-trip-settings.png",
     "29-bank-import.png",
     "30-profile-view.png",
@@ -56,6 +66,21 @@
     "33-add-expense-details-filled.png",
     "34-add-expense-payer-split.png",
     "35-notifications-grouped.png",
-    "36-crew-actions-search.png"
+    "36-crew-actions-search.png",
+    "37-home-desktop.png",
+    "38-welcome-returning.png",
+    "39-release-notice.png",
+    "47-delete-expense.png",
+    "48-delete-trip.png",
+    "50-member-actions.png",
+    "51-transfer-ownership-confirm.png",
+    "52-remove-member-confirm.png",
+    "53-reassign-confirmation.png",
+    "54-trip-action-menu.png",
+    "55-home-empty.png",
+    "56-leave-trip-blocked.png",
+    "57-feedback-unavailable.png",
+    "59-splitwise-review-skipped.png",
+    "60-trip-unavailable.png"
   ]
 }

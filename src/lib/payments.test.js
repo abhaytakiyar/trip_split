@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { confirmedSettlements, exactSplitsMatch, validatePayerAmounts, paymentsOf } from './payments.js';
-import { computeBalances, shareOf } from './balances.js';
+import { computeBalances, expenseSettlementProgress, shareOf, trackedExpenseTotal } from './balances.js';
 
 const members = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
 
@@ -49,10 +49,52 @@ test('personal expenses remain personal to each payer', () => {
   assert.deepEqual(computeBalances(members, [expense]).net, { a: 0, b: 0, c: 0 });
 });
 
+test('tracked group spend includes personal and shared expenses', () => {
+  const expenses = [
+    { type: 'expense', amount: 80, personal: false },
+    { type: 'expense', amount: 20, personal: true },
+    { type: 'settlement', amount: 500 }
+  ];
+  assert.equal(trackedExpenseTotal(expenses), 100);
+});
+
 test('multiple contributions work with exact and weighted splits', () => {
   const expense = { type: 'expense', amount: 100, paidBy: 'a', payerAmounts: { a: 20, b: 80 } };
   const exact = { ...expense, splitType: 'exact', splits: { a: 60, b: 40 } };
   const shares = { ...expense, splitType: 'shares', splits: { a: 3, b: 2 } };
   assert.deepEqual(computeBalances(members, [exact]).net, { a: -40, b: 40, c: 0 });
   assert.deepEqual(computeBalances(members, [shares]).net, { a: -40, b: 40, c: 0 });
+});
+
+test('expense settlement progress follows actual shares and excludes pending requests from paid totals', () => {
+  const tripMembers = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  const expense = { id: 'hotel', type: 'expense', amount: 120, paidBy: 'a', splitType: 'equal', splits: { a: 1, b: 1, c: 1 } };
+  const payments = [
+    { id: 'confirmed', kind: 'expense_settlement', expenseId: 'hotel', paidBy: 'b', to: 'a', amountCents: 1000, status: 'confirmed' },
+    { id: 'pending', kind: 'expense_settlement', expenseId: 'hotel', paidBy: 'c', to: 'a', amountCents: 500, status: 'pending' },
+    { id: 'other-expense', kind: 'expense_settlement', expenseId: 'other', paidBy: 'c', to: 'a', amountCents: 9999, status: 'confirmed' }
+  ];
+
+  assert.deepEqual(expenseSettlementProgress(tripMembers, expense, payments), {
+    originalCents: 8000,
+    settledCents: 1000,
+    remainingCents: 7000,
+    pendingCents: 500,
+    remainingDebts: [{ from: 'c', to: 'a', amount: 40 }, { from: 'b', to: 'a', amount: 30 }],
+    availableDebts: [{ from: 'c', to: 'a', amount: 35 }, { from: 'b', to: 'a', amount: 30 }],
+    status: 'partial'
+  });
+});
+
+test('expense settlement progress marks fully paid and non-shared expenses correctly', () => {
+  const tripMembers = [{ id: 'a' }, { id: 'b' }];
+  const expense = { id: 'meal', type: 'expense', amount: 80, paidBy: 'a', splitType: 'equal', splits: { a: 1, b: 1 } };
+  const full = [{ id: 'p', kind: 'expense_settlement', expenseId: 'meal', paidBy: 'b', to: 'a', amountCents: 4000, status: 'confirmed' }];
+
+  const progress = expenseSettlementProgress(tripMembers, expense, full);
+  assert.equal(progress.status, 'settled');
+  assert.deepEqual(progress.remainingDebts, []);
+  assert.deepEqual(expenseSettlementProgress(tripMembers, { ...expense, personal: true }, full), {
+    originalCents: 0, settledCents: 0, remainingCents: 0, pendingCents: 0, remainingDebts: [], availableDebts: [], status: 'not_applicable'
+  });
 });

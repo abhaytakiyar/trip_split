@@ -40,7 +40,11 @@ export function overlayExpenseDrafts(expenses, operations, tripId) {
       result.set(op.expenseId, { ...result.get(op.expenseId), ...op.data, pendingSync: true });
     }
   }
-  return [...result.values()].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  return [...result.values()].sort((a, b) => {
+    const dateOrder = (b.date || '').localeCompare(a.date || '');
+    if (dateOrder) return dateOrder;
+    return (b.time || '').localeCompare(a.time || '');
+  });
 }
 
 let connection;

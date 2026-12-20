@@ -2,8 +2,9 @@
 import { meAsMember, uid8 } from './firestoreDb';
 import { DEMO_UID, initialDemoProfile, updateDemoProfile } from './demoProfile';
 import { canManageTrip, checkMemberLimit, tripRole } from './permissions';
-import { splitwiseDateUpdates } from './tripDates';
+import { autoEndDateUpdate, splitwiseDateUpdates } from './tripDates';
 import { amountInCents } from './payments';
+import { expenseSettlementProgress } from './balances';
 import { todayISO } from './format';
 import { tripChangeTypes } from './tripActivity';
 import { reassignGuestTransaction } from './guestReassignment';
@@ -158,6 +159,13 @@ export const watchExpenses = (tripId, cb) => subscribe(() =>
 
 export const watchPayments = (tripId, cb) => subscribe(() => cb(Object.values(state.payments?.[tripId] || {}).map(clone)));
 
+function recalculateAutoEndDate(tripId) {
+  const trip = state.trips[tripId];
+  if (!trip || (trip.endDateAuto !== true && trip.endDate)) return;
+  const update = autoEndDateUpdate({ ...trip, endDateAuto: true }, Object.values(state.expenses[tripId] || {}));
+  if (update) state.trips[tripId] = { ...trip, ...update };
+}
+
 export const watchTripActivity = (tripId, cb) => subscribe(() =>
   cb(Object.values(state.activity?.[tripId] || {}).map(clone).sort((a, b) => b.createdAt - a.createdAt).slice(0, 50)));
 
@@ -184,6 +192,39 @@ export async function recordPayment(trip, user, debt) {
   commit();
 }
 
+export async function recordExpenseSettlement(trip, expense, user, debt) {
+  const current = state.trips[trip.id];
+  const payer = current?.members.find((member) => member.id === debt.from && member.uid === user.uid);
+  const recipient = current?.members.find((member) => member.id === debt.to && member.uid && current.memberUids.includes(member.uid));
+  const currentExpense = state.expenses[trip.id]?.[expense.id];
+  const amountCents = amountInCents(debt.amount);
+  if (!current || !current.memberUids.includes(user.uid) || !payer || !recipient || payer.uid === recipient.uid || !currentExpense || currentExpense.deleted) {
+    throw new Error('Both payer and recipient must be active trip members and the expense must still exist.');
+  }
+  if (amountCents === null || amountCents <= 0) throw new Error('Enter a valid partial settlement amount.');
+  const transactionId = debt.idempotencyKey || `${uid8()}${uid8()}`;
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(transactionId)) throw new Error('Invalid settlement request ID.');
+  state.payments ||= {};
+  state.payments[trip.id] ||= {};
+  const existing = state.payments[trip.id][transactionId];
+  if (existing) {
+    if (existing.expenseId === expense.id && existing.payerUid === user.uid && existing.amountCents === amountCents) return transactionId;
+    throw new Error('This settlement request ID is already in use.');
+  }
+  const progress = expenseSettlementProgress(current.members, currentExpense, Object.values(state.payments[trip.id]));
+  const outstanding = progress?.availableDebts.find((item) => item.from === payer.id && item.to === recipient.id);
+  if (!outstanding || amountCents > amountInCents(outstanding.amount)) throw new Error('The amount exceeds what is still owed for this expense.');
+  state.payments[trip.id][transactionId] = {
+    id: transactionId, kind: 'expense_settlement', expenseId: expense.id, transactionId, idempotencyKey: transactionId,
+    paidBy: payer.id, to: recipient.id, payerUid: user.uid, recipientUid: recipient.uid,
+    fromIndex: current.members.indexOf(payer), toIndex: current.members.indexOf(recipient),
+    amountCents, amount: amountCents / 100, date: todayISO(), status: 'pending', createdAt: Date.now()
+  };
+  addActivity(trip.id, 'payment_recorded');
+  commit();
+  return transactionId;
+}
+
 export async function reviewPayment(tripId, paymentId, uid, confirmed) {
   const payment = state.payments?.[tripId]?.[paymentId];
   if (!payment || payment.status !== 'pending' || uid !== DEMO_UID || payment.recipientUid !== uid
@@ -192,6 +233,21 @@ export async function reviewPayment(tripId, paymentId, uid, confirmed) {
   payment.reviewedBy = uid;
   payment.reviewedAt = Date.now();
   if (confirmed) addActivity(tripId, 'payment_confirmed');
+  commit();
+}
+
+export async function reversePayment(tripId, paymentId, uid, reason = '') {
+  const payment = state.payments?.[tripId]?.[paymentId];
+  const trip = state.trips[tripId];
+  const canManage = trip && canManageTrip(tripRole(trip, uid));
+  if (!payment || payment.kind !== 'expense_settlement' || payment.status !== 'confirmed'
+    || uid !== DEMO_UID || (!canManage && payment.payerUid !== uid && payment.recipientUid !== uid)) {
+    throw new Error('Only a payment participant or trip manager can reverse a confirmed expense settlement.');
+  }
+  payment.status = 'reversed';
+  payment.reversedBy = uid;
+  payment.reversedAt = Date.now();
+  payment.reverseReason = String(reason).slice(0, 200);
   commit();
 }
 
@@ -213,6 +269,16 @@ export async function updateTrip(tripId, data) {
 
 export async function updateDemoAccountProfile(uid, profile) {
   commit(updateDemoProfile(state, uid, profile));
+}
+
+export async function updateDemoTripProfileOverride(tripId, uid, override) {
+  if (uid !== DEMO_UID) throw new Error('Only the demo user can edit this profile');
+  const trip = state.trips[tripId];
+  if (!trip || trip.deleted || !trip.memberUids?.includes(uid)) throw new Error('You are not a member of this trip');
+  const members = trip.members.map((member) => member.uid === uid
+    ? (override ? { ...member, profileImageOverride: override } : { ...member, profileImageOverride: null })
+    : member);
+  commit({ ...state, trips: { ...state.trips, [tripId]: { ...trip, members } } });
 }
 
 export async function deleteTrip(tripId) {
@@ -245,18 +311,21 @@ export async function joinTrip(tripId, user, claimMemberId) {
 export async function addExpense(tripId, data) {
   const id = uid8();
   (state.expenses[tripId] ||= {})[id] = { ...data, id, createdAt: Date.now() };
+  recalculateAutoEndDate(tripId);
   addActivity(tripId, 'expense_added');
   commit();
 }
 
 export async function updateExpense(tripId, id, data) {
   state.expenses[tripId][id] = { ...state.expenses[tripId][id], ...data };
+  recalculateAutoEndDate(tripId);
   addActivity(tripId, 'expense_updated');
   commit();
 }
 
 export async function deleteExpense(tripId, id) {
   state.expenses[tripId][id].deleted = true;
+  recalculateAutoEndDate(tripId);
   addActivity(tripId, 'expense_deleted');
   commit();
 }
@@ -314,6 +383,12 @@ export async function addExpensesBulk(tripId, list, guests = [], options = {}) {
   const expenses = { ...(state.expenses[tripId] || {}) };
   list.forEach((e) => { const id = uid8(); expenses[id] = { ...e, id, createdAt: Date.now() }; });
   const tripUpdates = { ...dateUpdates };
+  if (Object.keys(tripUpdates).length === 0) {
+    const nextTrip = trip && (trip.endDateAuto === true || !trip.endDate)
+      ? { ...trip, endDateAuto: true } : null;
+    const update = autoEndDateUpdate(nextTrip, [...Object.values(expenses)]);
+    if (update) tripUpdates.endDate = update.endDate;
+  }
   if (guests.length) tripUpdates.members = [...trip.members, ...guests];
   const trips = Object.keys(tripUpdates).length ? { ...state.trips, [tripId]: { ...trip, ...tripUpdates } } : state.trips;
   const next = { ...state, trips, expenses: { ...state.expenses, [tripId]: expenses },

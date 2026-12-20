@@ -1,6 +1,16 @@
 // Add new releases at the beginning, keeping earlier releases unchanged.
 export const RELEASE_NOTES = [
   {
+    version: '1.5.0',
+    changes: [
+      'Trip end dates can now be left open and automatically follow the latest expense date.',
+      'Personal and statement-imported expenses are included in Group spend and Insights.',
+      'Unsynced expenses remain under their expense date and show a Pending sync label.',
+      'Fixed the Trip timeline crash and refreshed the trip-card overlay clipping.',
+      'Settlements now correctly update expense-specific and overall balances after confirmation.'
+    ]
+  },
+  {
     version: '1.4.0',
     changes: [
       'Split expense entry into Details and Payer & Split steps with a clearer equal-split summary.',

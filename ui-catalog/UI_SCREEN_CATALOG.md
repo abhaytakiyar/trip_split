@@ -14,7 +14,7 @@ Use this catalogue when requesting UI changes. Refer to a screen ID or screensho
 | 06 | Add/edit expense | Expense sheet | [ExpenseSheet.jsx](../src/components/ExpenseSheet.jsx) | [expense](screenshots/06-add-expense.png) |
 | 07 | Import expenses | Import sheet → Bank statement | [ImportSheet.jsx](../src/components/ImportSheet.jsx) | [bank import](screenshots/07-import-expenses.png) |
 | 08 | Splitwise import | Import sheet → Splitwise | [SplitwiseImporter.jsx](../src/components/SplitwiseImporter.jsx) | [Splitwise](screenshots/08-import-splitwise.png) |
-| 09 | Home trip list | `/` | [Home.jsx](../src/pages/Home.jsx) | [home](screenshots/09-home.png) |
+| 09 | Home dashboard — mobile | `/` | [Home.jsx](../src/pages/Home.jsx) | [mobile home](screenshots/09-home.png) |
 | 10 | Notifications | Home → notification bell | [Home.jsx](../src/pages/Home.jsx), [tripActivity.js](../src/lib/tripActivity.js) | [notifications](screenshots/10-notifications.png) |
 | 11 | New trip | Home → New trip | [TripForm.jsx](../src/components/TripForm.jsx) | [new trip](screenshots/11-new-trip.png) |
 | 12 | Join trip | Home → Join trip | [Home.jsx](../src/pages/Home.jsx), [Join.jsx](../src/pages/Join.jsx) | [join](screenshots/12-join-trip.png) |
@@ -24,6 +24,7 @@ Use this catalogue when requesting UI changes. Refer to a screen ID or screensho
 | 16 | Reassign guest | Crew → reassign guest | [Trip.jsx](../src/pages/Trip.jsx) | [reassign](screenshots/16-reassign-guest.png) |
 | 17 | Date picker | Expense, import or trip form | [DatePicker.jsx](../src/components/DatePicker.jsx) | [date](screenshots/17-date-picker.png) |
 | 18 | Time picker | Expense or settlement form | [TimePicker.jsx](../src/components/TimePicker.jsx) | [time](screenshots/18-time-picker.png) |
+| 19 | Individual expense settlement | Expense → Settle this expense | [ExpenseSettlementSheet.jsx](../src/components/ExpenseSettlementSheet.jsx) | [individual settlement](screenshots/19-individual-settlement.png) |
 | 20 | Login | `/login` | [Login.jsx](../src/pages/Login.jsx) | [login](screenshots/20-login.png) |
 | 21 | Email login | `/login` → Use email | [Login.jsx](../src/pages/Login.jsx) | [email login](screenshots/21-login-email.png) |
 | 22 | Invalid join fallback | `/join/:code` | [Join.jsx](../src/pages/Join.jsx) | [join fallback](screenshots/22-join-invalid.png) |
@@ -31,7 +32,7 @@ Use this catalogue when requesting UI changes. Refer to a screen ID or screensho
 | 24 | Splitwise screenshot matching | Import → Splitwise → Screenshots | [SplitwiseImporter.jsx](../src/components/SplitwiseImporter.jsx) | [screenshot matching](screenshots/24-splitwise-screenshots.png) |
 | 25 | Splitwise matched review | Import → Splitwise → Review | [SplitwiseImporter.jsx](../src/components/SplitwiseImporter.jsx) | [review](screenshots/25-splitwise-review.png) |
 | 26 | Edit trip with cover | Trip → Edit trip | [TripForm.jsx](../src/components/TripForm.jsx) | [edit cover](screenshots/26-edit-trip-cover.png) |
-| 27 | Remove member confirmation | Crew → Remove member | [Trip.jsx](../src/pages/Trip.jsx) | [remove member](screenshots/27-remove-member-confirm.png) |
+| 27 | Member removal blocked | Crew → Remove a member with existing expenses | [Trip.jsx](../src/pages/Trip.jsx) | [blocked removal](screenshots/27-remove-member-blocked.png) |
 | 28 | Trip settings | Trip → Trip settings | [Trip.jsx](../src/pages/Trip.jsx) | [settings](screenshots/28-trip-settings.png) |
 | 29 | Bank statement import | Import → Bank statement | [ImportSheet.jsx](../src/components/ImportSheet.jsx) | [bank import](screenshots/29-bank-import.png) |
 | 30 | Profile view | Home → View profile | [ProfileSheet.jsx](../src/components/ProfileSheet.jsx) | [profile view](screenshots/30-profile-view.png) |
@@ -41,30 +42,40 @@ Use this catalogue when requesting UI changes. Refer to a screen ID or screensho
 | 34 | Add expense — Payer & Split | Expense sheet step 2 | [ExpenseSheet.jsx](../src/components/ExpenseSheet.jsx) | [payer and split](screenshots/34-add-expense-payer-split.png) |
 | 35 | Notifications — grouped | Header → Notifications | [Home.jsx](../src/pages/Home.jsx) | [grouped notifications](screenshots/35-notifications-grouped.png) |
 | 36 | Crew — member actions | Trip → Crew | [Trip.jsx](../src/pages/Trip.jsx) | [crew actions](screenshots/36-crew-actions-search.png) |
+| 37 | Home dashboard — desktop | `/` | [Home.jsx](../src/pages/Home.jsx) | [desktop home](screenshots/37-home-desktop.png) |
 
-## Other implemented states
+| 38 | Welcome — returning user | Returning demo user | [Welcome.jsx](../src/components/Welcome.jsx) | [welcome](screenshots/38-welcome-returning.png) |
+| 39 | Release notice | Home → release notice | [ReleaseNotice.jsx](../src/components/ReleaseNotice.jsx) | [release notice](screenshots/39-release-notice.png) |
+| 47 | Delete expense confirmation | Expense → Delete | [ExpenseSheet.jsx](../src/components/ExpenseSheet.jsx) | [delete expense](screenshots/47-delete-expense.png) |
+| 48 | Delete trip confirmation | Trip settings → Delete trip | [Trip.jsx](../src/pages/Trip.jsx) | [delete trip](screenshots/48-delete-trip.png) |
+| 50 | Manage member | Crew → Manage member | [Trip.jsx](../src/pages/Trip.jsx) | [member actions](screenshots/50-member-actions.png) |
+| 51 | Transfer ownership confirmation | Crew → Manage member → Transfer ownership | [Trip.jsx](../src/pages/Trip.jsx) | [transfer ownership](screenshots/51-transfer-ownership-confirm.png) |
+| 52 | Remove member confirmation | Crew → Manage member → Remove member | [Trip.jsx](../src/pages/Trip.jsx) | [remove confirmation](screenshots/52-remove-member-confirm.png) |
+| 53 | Reassign transactions confirmation | Crew → Reassign → Confirm | [Trip.jsx](../src/pages/Trip.jsx) | [reassign confirmation](screenshots/53-reassign-confirmation.png) |
+| 54 | Trip action menu | Home → trip card actions | [Home.jsx](../src/pages/Home.jsx) | [trip actions](screenshots/54-trip-action-menu.png) |
+| 55 | Home — no trips | `/` with an empty trip list | [Home.jsx](../src/pages/Home.jsx) | [empty home](screenshots/55-home-empty.png) |
+| 56 | Leave trip blocked by balance | Trip settings → Leave trip with unsettled balance | [Trip.jsx](../src/pages/Trip.jsx) | [leave blocked](screenshots/56-leave-trip-blocked.png) |
+| 57 | Feedback unavailable | Release notes → feedback in demo mode | [FeedbackForm.jsx](../src/components/FeedbackForm.jsx) | [feedback unavailable](screenshots/57-feedback-unavailable.png) |
+| 59 | Splitwise review — skipped rows | Splitwise → Review skipped rows | [SplitwiseImporter.jsx](../src/components/SplitwiseImporter.jsx) | [skipped review](screenshots/59-splitwise-review-skipped.png) |
+| 60 | Trip unavailable | `/trip/:id` for an unavailable trip | [Trip.jsx](../src/pages/Trip.jsx) | [unavailable trip](screenshots/60-trip-unavailable.png) |
 
-| Screen | Route or state | Main source |
-|---|---|---|
-| Welcome | First login or new device | [Welcome.jsx](../src/components/Welcome.jsx) |
-| Release notice | Release update notice | [ReleaseNotice.jsx](../src/components/ReleaseNotice.jsx) |
-| Update banner | PWA update available | [UpdateBanner.jsx](../src/components/UpdateBanner.jsx) |
-| Expense sync | Offline draft review and sync | [ExpenseSync.jsx](../src/components/ExpenseSync.jsx) |
-| Profile edit | Profile sheet edit state | [ProfileSheet.jsx](../src/components/ProfileSheet.jsx) |
-| Record payment | Trip balances → Record payment | [PaySheet.jsx](../src/components/PaySheet.jsx) |
-| Cover cropper | New/edit trip cover photo | [CoverCropper.jsx](../src/components/CoverCropper.jsx), [TripForm.jsx](../src/components/TripForm.jsx) |
-| Delete expense | Expense sheet confirmation | [ExpenseSheet.jsx](../src/components/ExpenseSheet.jsx) |
-| Delete trip | Trip settings | [Trip.jsx](../src/pages/Trip.jsx) |
-| Leave trip | Trip settings | [Trip.jsx](../src/pages/Trip.jsx) |
-| Member actions | Crew → manage member | [Trip.jsx](../src/pages/Trip.jsx) |
-| Promote/demote/transfer member | Crew confirmations | [Trip.jsx](../src/pages/Trip.jsx) |
-| Reassign confirmation | Crew → confirm reassignment | [Trip.jsx](../src/pages/Trip.jsx) |
-| Splitwise matched/skipped review | Splitwise step 4 | [SplitwiseImporter.jsx](../src/components/SplitwiseImporter.jsx) |
-| Member mapping | Splitwise step 2 | [SplitwiseImporter.jsx](../src/components/SplitwiseImporter.jsx) |
-| Screenshot matching | Splitwise step 3 | [SplitwiseImporter.jsx](../src/components/SplitwiseImporter.jsx) |
-| Trip action menu | Home trip-card long press or menu | [Home.jsx](../src/pages/Home.jsx) |
-| Empty/no-trip and unavailable-trip states | Home and trip routes | [Home.jsx](../src/pages/Home.jsx), [Trip.jsx](../src/pages/Trip.jsx) |
-| Feedback form | Release notes sheet | [FeedbackForm.jsx](../src/components/FeedbackForm.jsx) |
+IDs 40–46, 49 and 58 are intentionally unused; they are not missing image files.
+
+## Capture limitations
+
+The catalogue includes 51 screenshots of implemented screens and meaningful UI states, captured with local demo data. This is broad UI coverage, not one image for every possible data combination or backend response.
+
+| State not captured | Why |
+|---|---|
+| PWA update-ready banner | Requires a service-worker update event; none was available in the local demo session. |
+| Expense sync states | The flow is gated on Firebase configuration and cannot be reached in local demo mode. |
+| Feedback compose/submitted | Feedback submission is unavailable in demo mode; the unavailable state is captured in screen 57. |
+| Join requests and private-link approval states | These require the Firebase-backed invitation flow; the invalid invitation fallback is captured in screen 22. |
+| Leave confirmation | The demo member has an unsettled balance, so the app correctly blocks leaving; that state is captured in screen 56. |
+| First-time welcome and all cover-cropper variants | Only the returning-user welcome and a populated edit-cover state are included. |
+| Record-payment and every role-change confirmation | The screenshots cover individual expense settlement and transfer ownership, but not every payment/role combination. |
+
+Other central states are represented by screens 01–39, 47–57 and 59–60, including login, profile, expense editing, dates, notifications, imports, Splitwise matching/review, member management, trip settings, QR invitation, and mobile/desktop home layouts.
 
 ## Prompt format
 

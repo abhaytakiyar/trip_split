@@ -1,4 +1,4 @@
-import { paymentsOf } from './payments.js';
+import { amountInCents, paymentsOf } from './payments.js';
 
 /** Returns { memberId: owedAmount } for one expense. */
 export function shareOf(exp) {
@@ -12,6 +12,12 @@ export function shareOf(exp) {
   const weights = ids.map((id) => (exp.splitType === 'shares' ? Number(splits[id]) : 1));
   const total = weights.reduce((a, b) => a + b, 0);
   return Object.fromEntries(ids.map((id, i) => [id, (exp.amount * weights[i]) / total]));
+}
+
+export function trackedExpenseTotal(expenses) {
+  return expenses
+    .filter((expense) => expense.type !== 'settlement')
+    .reduce((total, expense) => total + (Number(expense.amount) || 0), 0);
 }
 
 export function computeBalances(members, expenses) {
@@ -34,6 +40,41 @@ export function computeBalances(members, expenses) {
     }
   }
   return { net, paid, consumed };
+}
+
+export function expenseSettlementProgress(members, expense, payments = []) {
+  if (!expense || expense.type === 'settlement') return null;
+  const linked = payments.filter((payment) => payment.expenseId === expense.id && payment.kind === 'expense_settlement');
+  const confirmed = linked.filter((payment) => payment.status === 'confirmed');
+  const pending = linked.filter((payment) => payment.status === 'pending');
+  const asSettlement = (payment) => ({
+    id: `expense-payment-${payment.id}`,
+    type: 'settlement',
+    paidBy: payment.paidBy,
+    to: payment.to,
+    amount: (payment.amountCents || amountInCents(payment.amount) || 0) / 100
+  });
+  const originalDebts = simplifyDebts(computeBalances(members, [expense]).net);
+  const originalCents = originalDebts.reduce((sum, debt) => sum + (amountInCents(debt.amount) || 0), 0);
+  if (originalCents === 0) {
+    return { originalCents: 0, settledCents: 0, remainingCents: 0, pendingCents: 0, remainingDebts: [], availableDebts: [], status: 'not_applicable' };
+  }
+  const confirmedDebts = simplifyDebts(computeBalances(members, [expense, ...confirmed.map(asSettlement)]).net);
+  const availableDebts = simplifyDebts(computeBalances(members, [expense, ...confirmed.map(asSettlement), ...pending.map(asSettlement)]).net);
+  const remainingCents = confirmedDebts.reduce((sum, debt) => sum + (amountInCents(debt.amount) || 0), 0);
+  const settledCents = Math.max(originalCents - remainingCents, 0);
+  const pendingCents = pending.reduce((sum, payment) => sum + (payment.amountCents || amountInCents(payment.amount) || 0), 0);
+  return {
+    originalCents,
+    settledCents,
+    remainingCents,
+    pendingCents,
+    remainingDebts: confirmedDebts,
+    availableDebts,
+    status: originalCents === 0 ? 'not_applicable'
+      : remainingCents === 0 ? 'settled'
+        : settledCents > 0 ? 'partial' : 'pending'
+  };
 }
 
 /** Greedy minimal cash-flow: fewest transfers to settle everyone. */

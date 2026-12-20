@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { Mail, Sparkles } from 'lucide-react';
+import { Mail, Plane } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ThemeToggle, AppFooter } from '../components/ui';
 
@@ -32,11 +32,11 @@ export default function Login() {
     <div className="page login">
       <div className="login-theme row gap"><ThemeToggle /></div>
       <div className="login-hero">
-        <div className="logo-orb big">✈️</div>
+        <div className="logo-orb big"><Plane size={38} aria-hidden="true" /></div>
         <h1 className="brand">Trip<span>Split</span></h1>
-        <p className="tagline">Travel together. Split instantly.<br />Drop your bank statement — we do the rest.</p>
+        <p className="tagline">Plan trips together. Keep shared expenses clear and fair.</p>
         <div className="feature-pills">
-          <span>📄 Statement import</span><span>🤖 Auto-classify</span><span>🚩 Personal flags</span><span>⚡ Real-time</span>
+          <span>Statement import</span><span>Automatic categorization</span><span>Expense review</span><span>Live balances</span>
         </div>
       </div>
 
@@ -55,12 +55,12 @@ export default function Login() {
             {mode === 'up' && <input className="input" placeholder="Your name" value={form.name} onChange={set('name')} required />}
             <input className="input" type="email" placeholder="Email" autoComplete="email" value={form.email} onChange={set('email')} required />
             <input className="input" type="password" placeholder="Password" autoComplete={mode === 'up' ? 'new-password' : 'current-password'} value={form.pw} onChange={set('pw')} required minLength={6} />
-            <button className="btn primary block" disabled={busy}><Sparkles size={18} /> {mode === 'up' ? 'Create account' : 'Sign in'}</button>
+            <button className="btn primary block" disabled={busy}>{mode === 'up' ? 'Create account' : 'Sign in'}</button>
             <div className="row between small">
               <button type="button" className="link" onClick={() => setMode(mode === 'up' ? 'in' : 'up')}>
                 {mode === 'up' ? 'Have an account? Sign in' : 'New here? Create account'}
               </button>
-              {mode === 'in' && <button type="button" className="link" onClick={() => form.email ? run(async () => { await reset(form.email); setErr('Reset link sent 📬'); }) : setErr('Enter your email first')}>Forgot?</button>}
+              {mode === 'in' && <button type="button" className="link" onClick={() => form.email ? run(async () => { await reset(form.email); setErr('Reset link sent'); }) : setErr('Enter your email first')}>Forgot?</button>}
             </div>
             <button type="button" className="link small" onClick={() => setMode(null)}>← Back</button>
           </form>

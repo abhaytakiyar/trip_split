@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { joinTrip, lookupCode, requestJoin, watchJoinRequest } from '../lib/db';
 import { tripBg, prettyDate } from '../lib/format';
 import { Avatar, AppFooter } from '../components/ui';
+import { effectiveEndDate } from '../lib/tripDates';
 
 export default function Join() {
   const { code } = useParams();
@@ -89,7 +90,7 @@ function PrivateJoin() {
       <div className="join-hero" style={{ background: tripBg(trip) }}>
         <span className="trip-emoji big">{trip.emoji}</span>
         <h1>{trip.name}</h1>
-        <p>{prettyDate(trip.startDate)} – {prettyDate(trip.endDate)} · {trip.members.length} travellers</p>
+        <p>{prettyDate(trip.startDate)} – {prettyDate(effectiveEndDate(trip))} · {trip.members.length} travellers</p>
         <div className="avatar-stack">{trip.members.map((m) => <Avatar key={m.id} member={m} size={34} />)}</div>
       </div>
       <div className="card glass stack">

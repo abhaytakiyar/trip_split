@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState } from 'react';
-import { firebaseConfigured } from '../firebase';
+import { firebaseBackendEnabled } from '../firebase';
 import { syncExpenseDraft } from '../lib/firestoreDb';
 import { deleteExpenseDraft, listExpenseDrafts, replaceExpenseDraft, showExpenseSyncBanner, subscribeExpenseDrafts } from '../lib/offlineExpenses';
 import { useAuth } from '../context/AuthContext';
@@ -15,7 +15,7 @@ function isTransient(error) {
 export default function ExpenseSync({ children }) {
   const { user } = useAuth();
   const toast = useToast();
-  const uid = firebaseConfigured ? user?.uid : null;
+  const uid = firebaseBackendEnabled ? user?.uid : null;
   const [draftState, setDraftState] = useState({ uid: null, operations: [] });
   const operations = draftState.uid === uid ? draftState.operations : [];
   const [online, setOnline] = useState(navigator.onLine);

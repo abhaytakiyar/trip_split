@@ -1,16 +1,16 @@
 export const CATEGORIES = {
-  food:      { label: 'Food & Dining',  emoji: '🍜', color: '#ff6b3d' },
-  drinks:    { label: 'Drinks & Party', emoji: '🍻', color: '#ffb020' },
-  stay:      { label: 'Stay',           emoji: '🏨', color: '#7c5cff' },
-  transport: { label: 'Transport',      emoji: '🚕', color: '#00d4ff' },
-  flights:   { label: 'Flights & Trains', emoji: '✈️', color: '#3d8bff' },
-  fuel:      { label: 'Fuel',           emoji: '⛽', color: '#ff4d8d' },
-  activity:  { label: 'Activities',     emoji: '🎢', color: '#00e0a4' },
-  groceries: { label: 'Groceries',      emoji: '🛒', color: '#8bd450' },
-  shopping:  { label: 'Shopping',       emoji: '🛍️', color: '#c04dff' },
-  fees:      { label: 'Fees & Tickets', emoji: '🎟️', color: '#f5d742' },
-  cash:      { label: 'Cash',           emoji: '💵', color: '#5bd1a1' },
-  other:     { label: 'Other',          emoji: '✨', color: '#9aa0b4' }
+  food:      { label: 'Food & Dining',  emoji: '🍜', color: '#a86650' },
+  drinks:    { label: 'Drinks & Party', emoji: '🍻', color: '#98763a' },
+  stay:      { label: 'Stay',           emoji: '🏨', color: '#7066a8' },
+  transport: { label: 'Transport',      emoji: '🚕', color: '#367f7b' },
+  flights:   { label: 'Flights & Trains', emoji: '✈️', color: '#5679a2' },
+  fuel:      { label: 'Fuel',           emoji: '⛽', color: '#9b5e6d' },
+  activity:  { label: 'Activities',     emoji: '🎢', color: '#3f876a' },
+  groceries: { label: 'Groceries',      emoji: '🛒', color: '#688448' },
+  shopping:  { label: 'Shopping',       emoji: '🛍️', color: '#875f8e' },
+  fees:      { label: 'Fees & Tickets', emoji: '🎟️', color: '#8e7238' },
+  cash:      { label: 'Cash',           emoji: '💵', color: '#3e7b63' },
+  other:     { label: 'Other',          emoji: '✨', color: '#778392' }
 };
 
 const RULES = [

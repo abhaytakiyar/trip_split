@@ -5,7 +5,7 @@ import { classifyAll, CATEGORIES } from '../lib/classifier';
 import { addExpensesBulk } from '../lib/db';
 import { money, haptic } from '../lib/format';
 import { possibleStatementDuplicate } from '../lib/statementDuplicates';
-import { isoDate } from '../lib/tripDates';
+import { effectiveEndDate, isoDate } from '../lib/tripDates';
 import { Avatar, Sheet, useToast } from './ui';
 import SplitwiseImporter from './SplitwiseImporter';
 import DatePicker from './DatePicker';
@@ -61,11 +61,11 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
 
   const process = (txns, usedOcr = false, metadata = null) => {
     const reconciled = reconcileStatementTransactions(txns);
-    const classified = classifyAll(reconciled, { startDate: trip.startDate, endDate: trip.endDate });
+    const classified = classifyAll(reconciled, { startDate: trip.startDate, endDate: effectiveEndDate(trip) });
     const candidates = classified.map((t, i) => ({ ...t, key: i }));
     const out = candidates.map((t) => {
       const dup = possibleStatementDuplicate(t, candidates, expenses, payer);
-      const inRange = t.date >= trip.startDate && t.date <= trip.endDate;
+      const inRange = t.date >= trip.startDate && t.date <= effectiveEndDate(trip);
       return { ...t, inRange, action: !t.isDebit || !inRange || dup ? 'skip' : t.flagged ? 'mine' : 'split', duplicateConfirmed: false };
     });
     if (!out.length) { toast('No transactions found. Check the document or try a clearer image.', 'err'); return; }
@@ -116,7 +116,7 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
       if (r.key !== key) return affectsDuplicates ? { ...r, duplicateConfirmed: false } : r;
       const updated = { ...r, ...patch };
       if (affectsDuplicates) updated.duplicateConfirmed = false;
-      if ('date' in patch) updated.inRange = updated.date >= trip.startDate && updated.date <= trip.endDate;
+      if ('date' in patch) updated.inRange = updated.date >= trip.startDate && updated.date <= effectiveEndDate(trip);
       if (patch.isDebit === false) updated.action = 'skip';
       return updated;
     }));

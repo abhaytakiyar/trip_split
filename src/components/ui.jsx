@@ -17,7 +17,7 @@ export function ReleaseHistory({ releases = RELEASE_NOTES }) {
         <li className="release-entry" key={release.version}>
           <details open={index === 0}>
             <summary className="release-heading">
-              <strong><span aria-hidden="true">✨ </span>{shortVersion(release.version)}</strong>
+              <strong>{shortVersion(release.version)}</strong>
               {index === 0 && <span className="release-latest">Latest</span>}
               {release.date && <time className="muted small" dateTime={release.date}>{release.date}</time>}
               <ChevronDown className="release-chevron" size={18} aria-hidden="true" />
@@ -53,7 +53,7 @@ export function VersionTag() {
 }
 
 export function AppFooter() {
-  return <footer className="app-footer">Made with <span className="heart">❤️</span> for the gang</footer>;
+  return <footer className="app-footer">TripSplit <span aria-hidden="true">·</span> Travel together. Settle fairly.</footer>;
 }
 
 /** Compact icon button that cycles Auto → Light → Dark. */
@@ -86,12 +86,17 @@ export function ThemePicker() {
   );
 }
 
-export function Avatar({ member, size = 36 }) {
+export function Avatar({ member, size = 36, onClick }) {
+  const [failedPhoto, setFailedPhoto] = useState(null);
   if (!member) return null;
   const style = { width: size, height: size, fontSize: size * 0.4, background: colorFor(member.id) };
-  return member.photo
-    ? <img className="avatar" src={member.photo} alt={member.name} style={style} referrerPolicy="no-referrer" />
+  const photo = member.profileImageOverride || member.photo;
+  const content = photo && failedPhoto !== photo
+    ? <img className="avatar" src={photo} alt={member.name} style={style} referrerPolicy="no-referrer" onError={() => setFailedPhoto(photo)} />
     : <span className="avatar" style={style}>{initials(member.name)}</span>;
+  return onClick
+    ? <button type="button" className="avatar-button" onClick={onClick} aria-label={`Preview ${member.name}'s profile picture`}>{content}</button>
+    : content;
 }
 
 export function Sheet({ open, onClose, title, children, tall, autoFocusClose = false, closeDisabled = false }) {
@@ -189,7 +194,7 @@ export function ToastProvider({ children }) {
 
 export function Confetti({ fire }) {
   if (!fire) return null;
-  const colors = ['#ff4d8d', '#7c5cff', '#00d4ff', '#00e0a4', '#ffb020'];
+  const colors = ['#805d68', '#554f8a', '#356b70', '#36735b', '#826640'];
   return (
     <div className="confetti" key={fire}>
       {Array.from({ length: 40 }, (_, i) => (

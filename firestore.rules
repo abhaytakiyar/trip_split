@@ -57,7 +57,11 @@ service cloud.firestore {
       return i is int && i >= 0 && i < before.size() && after.size() == before.size()
         && before.toSet().size() == before.size() && after.toSet().size() == after.size()
         && before[i].get('uid', null) == request.auth.uid && after[i].get('uid', null) == request.auth.uid
-        && after[i].diff(before[i]).affectedKeys().hasOnly(['name', 'photo', 'upi'])
+        && after[i].diff(before[i]).affectedKeys().hasOnly(['name', 'photo', 'upi', 'profileImageOverride'])
+        && (after[i].keys().hasAny(['profileImageOverride'])
+          ? after[i].profileImageOverride == null
+            || (after[i].profileImageOverride is string && after[i].profileImageOverride.size() <= 100000)
+          : true)
         && validProfile(after[i])
         && before.toSet().difference([before[i]].toSet()) == after.toSet().difference([after[i]].toSet());
     }
@@ -419,11 +423,15 @@ service cloud.firestore {
         allow get: if signedIn() && (request.auth.uid == uid || owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data));
         allow list: if owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data);
         allow create, update: if signedIn() && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(['createdBy', 'name', 'claimName', 'code', 'status', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['createdBy', 'name', 'photo', 'claimName', 'code', 'status', 'createdAt'])
           && request.resource.data.keys().hasAll(['createdBy', 'name', 'claimName', 'code', 'status', 'createdAt'])
           && request.resource.data.createdBy == uid && request.resource.data.status == 'pending'
           && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 80
           && request.resource.data.claimName is string && request.resource.data.claimName.size() <= 40
+          && (request.resource.data.get('photo', null) == null
+            || (request.resource.data.photo is string && request.resource.data.photo.size() <= 100000
+              && (request.resource.data.photo.matches('^data:image/jpeg;base64,.*$')
+                || request.resource.data.photo.matches('^https://.*$'))))
           && request.resource.data.createdAt == request.time
           && shortInvite(request.resource.data.code)
           && get(/databases/$(database)/documents/shortCodes/$(request.resource.data.code)).data.tripId == tripId
@@ -461,7 +469,7 @@ service cloud.firestore {
         allow create: if isMember(tripId) && !transferActive(tripDoc(tripId).data)
           && tripDoc(tripId).data.get('ownerId', '') != ''
           && tripDoc(tripId).data.members.size() <= 10
-          && request.resource.data.keys().hasOnly(['paidBy', 'to', 'payerUid', 'recipientUid', 'fromIndex', 'toIndex', 'amountCents', 'amount', 'date', 'status', 'createdAt'])
+          && request.resource.data.keys().hasOnly(['paidBy', 'to', 'payerUid', 'recipientUid', 'fromIndex', 'toIndex', 'amountCents', 'amount', 'date', 'status', 'createdAt', 'kind', 'expenseId', 'transactionId', 'idempotencyKey'])
           && request.resource.data.keys().hasAll(['paidBy', 'to', 'payerUid', 'recipientUid', 'fromIndex', 'toIndex', 'amountCents', 'amount', 'date', 'status', 'createdAt'])
           && request.resource.data.fromIndex is int && request.resource.data.fromIndex >= 0
           && request.resource.data.fromIndex < tripDoc(tripId).data.members.size()
@@ -479,13 +487,29 @@ service cloud.firestore {
           && request.resource.data.amountCents is int && request.resource.data.amountCents > 0
           && request.resource.data.amountCents < 10000000000
           && request.resource.data.amount == request.resource.data.amountCents / 100.0
+          && (!request.resource.data.keys().hasAny(['kind']) || (
+            request.resource.data.kind == 'expense_settlement'
+            && request.resource.data.expenseId is string
+            && exists(/databases/$(database)/documents/trips/$(tripId)/expenses/$(request.resource.data.expenseId))
+            && request.resource.data.transactionId == paymentId
+            && request.resource.data.idempotencyKey is string
+            && request.resource.data.idempotencyKey.size() > 0
+          ))
           && request.resource.data.date is string && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
           && request.resource.data.status == 'pending' && request.resource.data.createdAt == request.time;
-        allow update: if isMember(tripId) && !transferActive(tripDoc(tripId).data)
-          && resource.data.status == 'pending' && resource.data.recipientUid == request.auth.uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy'])
-          && request.resource.data.status in ['confirmed', 'rejected']
-          && request.resource.data.reviewedAt == request.time && request.resource.data.reviewedBy == request.auth.uid;
+        allow update: if isMember(tripId) && !transferActive(tripDoc(tripId).data) && (
+          (resource.data.status == 'pending' && resource.data.recipientUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy'])
+            && request.resource.data.status in ['confirmed', 'rejected']
+            && request.resource.data.reviewedAt == request.time && request.resource.data.reviewedBy == request.auth.uid)
+          || (resource.data.status == 'confirmed'
+            && (owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data)
+              || resource.data.payerUid == request.auth.uid || resource.data.recipientUid == request.auth.uid)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reversedAt', 'reversedBy', 'reverseReason'])
+            && request.resource.data.status == 'reversed'
+            && request.resource.data.reversedAt == request.time
+            && request.resource.data.reversedBy == request.auth.uid)
+        );
         allow delete: if false;
       }
 

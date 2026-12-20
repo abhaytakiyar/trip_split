@@ -9,3 +9,12 @@ export async function shareTripInvite(trip) {
   await navigator.clipboard.writeText(text);
   return 'copied';
 }
+
+export function inviteCodeFromQrPayload(value) {
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  const match = url.pathname.match(/^\/join\/([^/]+)\/?$/);
+  if (!match) return null;
+  const code = match[1].toUpperCase();
+  return /^[A-F0-9]{32}$/.test(code) || /^[A-Z0-9]{6}$/.test(code) ? code : null;
+}

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { shareTripInvite } from './shareTrip.js';
+import { inviteCodeFromQrPayload, shareTripInvite } from './shareTrip.js';
 
 function setup(t, navigator) {
   const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -46,4 +46,13 @@ test('reports when sharing is unavailable or fails', async (t) => {
   await assert.rejects(shareTripInvite(trip), /Sharing is unavailable/);
   navigator.clipboard = { writeText: async () => { throw new Error('Clipboard denied'); } };
   await assert.rejects(shareTripInvite(trip), /Clipboard denied/);
+});
+
+test('accepts only valid TripSplit invitation URLs from QR payloads', () => {
+  assert.equal(inviteCodeFromQrPayload('https://tripsplit.app/join/0123456789ABCDEF0123456789ABCDEF'), '0123456789ABCDEF0123456789ABCDEF');
+  assert.equal(inviteCodeFromQrPayload('https://tripsplit.app/join/ABC234'), 'ABC234');
+  assert.equal(inviteCodeFromQrPayload('https://tripsplit.app/join/GOA26X'), 'GOA26X');
+  assert.equal(inviteCodeFromQrPayload('https://tripsplit.app/trip/0123456789ABCDEF0123456789ABCDEF'), null);
+  assert.equal(inviteCodeFromQrPayload('https://evil.example/anything'), null);
+  assert.equal(inviteCodeFromQrPayload('not a link'), null);
 });

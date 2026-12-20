@@ -12,8 +12,9 @@ const config = {
 };
 
 export const firebaseConfigured = Boolean(config.apiKey && config.projectId);
+export const firebaseBackendEnabled = firebaseConfigured && !import.meta.env.DEV;
 
-export const app = firebaseConfigured ? initializeApp(config) : null;
+export const app = firebaseBackendEnabled ? initializeApp(config) : null;
 export const auth = app ? getAuth(app) : null;
 export const googleProvider = new GoogleAuthProvider();
 // Offline-first: data is cached on device and syncs when back online.

@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1" />
-    <meta name="theme-color" content="#0b0820" />
+    <meta name="theme-color" content="#0b0f14" />
     <meta name="color-scheme" content="light dark" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -20,7 +20,7 @@
         var m = p === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : p;
         document.documentElement.dataset.theme = m;
         if (m === 'light') {
-          document.querySelector('meta[name="theme-color"]').content = '#f6f4ff';
+          document.querySelector('meta[name="theme-color"]').content = '#f4f6f8';
           document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = 'default';
         }
       })();

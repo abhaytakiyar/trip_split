@@ -3,7 +3,7 @@ import {
   onAuthStateChanged, signInWithPopup, signInWithRedirect, getRedirectResult,
   signInWithEmailAndPassword, createUserWithEmailAndPassword, updateProfile, signOut, sendPasswordResetEmail
 } from 'firebase/auth';
-import { auth, googleProvider, firebaseConfigured } from '../firebase';
+import { auth, googleProvider, firebaseBackendEnabled } from '../firebase';
 import { watchDemoProfile } from '../lib/demoDb';
 import { watchAccountProfile } from '../lib/firestoreDb';
 
@@ -14,7 +14,10 @@ const DEMO_KEY = 'tripsplit-demo-user';
 const demoUser = (name = 'Abhay') => ({ uid: 'demo-user', displayName: name, email: 'demo@tripsplit.app', photoURL: null });
 
 function DemoAuthProvider({ children }) {
-  const [user, setUser] = useState(() => (localStorage.getItem(DEMO_KEY) ? demoUser(localStorage.getItem(DEMO_KEY)) : null));
+  const [user, setUser] = useState(() => {
+    const savedName = localStorage.getItem(DEMO_KEY);
+    return savedName ? demoUser(savedName) : import.meta.env.DEV ? demoUser() : null;
+  });
   const [demoProfile, setDemoProfile] = useState(null);
   const [freshLogin, setFreshLogin] = useState(false);
   const uid = user?.uid;
@@ -42,7 +45,7 @@ function DemoAuthProvider({ children }) {
 }
 
 export function AuthProvider({ children }) {
-  return firebaseConfigured ? <FirebaseAuthProvider>{children}</FirebaseAuthProvider> : <DemoAuthProvider>{children}</DemoAuthProvider>;
+  return firebaseBackendEnabled ? <FirebaseAuthProvider>{children}</FirebaseAuthProvider> : <DemoAuthProvider>{children}</DemoAuthProvider>;
 }
 
 function FirebaseAuthProvider({ children }) {

@@ -22,7 +22,12 @@ export function updateDemoProfile(state, uid, profile) {
     id,
     trip.deleted || !trip.memberUids?.includes(uid) ? trip : {
       ...trip,
-      members: trip.members.map((member) => member.uid === uid ? { ...member, ...demoProfile } : member)
+      members: trip.members.map((member) => member.uid === uid ? {
+        ...member,
+        name: demoProfile.name,
+        upi: demoProfile.upi,
+        photo: member.profileImageOverride || demoProfile.photo
+      } : member)
     }
   ]));
   return {
