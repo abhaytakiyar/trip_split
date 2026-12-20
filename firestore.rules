@@ -68,8 +68,10 @@ service cloud.firestore {
     function inviteSession(tripId, data) {
       let session = get(/databases/$(database)/documents/joinSessions/$(request.auth.uid));
       return signedIn() && active(data) && session.data.tripId == tripId
-        && strongInvite(session.data.code) && session.data.code == data.joinCode
-        && get(/databases/$(database)/documents/joinCodes/$(session.data.code)).data.tripId == tripId;
+        && ((strongInvite(session.data.code) && session.data.code == data.joinCode
+          && get(/databases/$(database)/documents/joinCodes/$(session.data.code)).data.tripId == tripId)
+        || (shortInvite(session.data.code) && session.data.code == data.shortCode
+          && get(/databases/$(database)/documents/shortCodes/$(session.data.code)).data.tripId == tripId));
     }
     function validNewMember(member, uid) {
       return member is map && member.keys().hasOnly(['id', 'name', 'uid', 'photo', 'upi'])
@@ -242,10 +244,13 @@ service cloud.firestore {
       allow create, update: if signedIn() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['tripId', 'code'])
         && request.resource.data.keys().hasAll(['tripId', 'code'])
-        && strongInvite(request.resource.data.code)
-        && get(/databases/$(database)/documents/joinCodes/$(request.resource.data.code)).data.tripId == request.resource.data.tripId
-        && active(tripDoc(request.resource.data.tripId).data)
-        && tripDoc(request.resource.data.tripId).data.joinCode == request.resource.data.code;
+        && ((strongInvite(request.resource.data.code)
+          && get(/databases/$(database)/documents/joinCodes/$(request.resource.data.code)).data.tripId == request.resource.data.tripId
+          && tripDoc(request.resource.data.tripId).data.joinCode == request.resource.data.code)
+        || (shortInvite(request.resource.data.code)
+          && get(/databases/$(database)/documents/shortCodes/$(request.resource.data.code)).data.tripId == request.resource.data.tripId
+          && tripDoc(request.resource.data.tripId).data.shortCode == request.resource.data.code))
+        && active(tripDoc(request.resource.data.tripId).data);
       allow delete: if signedIn() && request.auth.uid == uid;
     }
     match /shortCodes/{code} {

@@ -775,7 +775,7 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
       {!readOnly && <div className="card glass invite">
         <small className="muted">Invite code</small>
         <div className="code">{demo ? trip.joinCode : (trip.shortCode || 'Not generated')}</div>
-        {!demo && <small className="muted">Code requests need owner or admin approval. Private links allow direct access; share links only with trusted people.</small>}
+        {!demo && <small className="muted">This code or QR link allows any signed-in user to join directly. Share it only with people you want in the trip.</small>}
         {!demo && !trip.shortCode && canManage && <button className="btn ghost" onClick={async () => {
           try { await ensureInvite(trip); } catch (error) { toast(error.message, 'err'); }
         }}>Generate code</button>}

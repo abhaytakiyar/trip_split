@@ -290,7 +290,9 @@ export async function deleteTrip(tripId) {
 }
 
 export async function lookupCode(code) {
-  const t = Object.values(state.trips).find((x) => !x.deleted && x.joinCode === code.trim().toUpperCase());
+  const normalized = code.trim().toUpperCase();
+  const t = Object.values(state.trips).find((x) => !x.deleted
+    && (x.joinCode === normalized || x.shortCode === normalized));
   return t ? clone(t) : null;
 }
 

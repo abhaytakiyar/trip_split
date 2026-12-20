@@ -274,11 +274,20 @@ export const deleteTrip = (tripId) => updateTrip(tripId, {
 
 export async function lookupCode(code) {
   code = code.trim().toUpperCase();
-  if (!/^[A-F0-9]{32}$/.test(code)) throw new Error('This invite has expired. Ask the trip owner or an admin for a new link.');
-  const snap = await getDoc(doc(db, 'joinCodes', code));
-  if (!snap.exists()) return null;
-  await setDoc(doc(db, 'joinSessions', auth.currentUser.uid), { tripId: snap.data().tripId, code });
-  const t = await getDoc(doc(db, 'trips', snap.data().tripId));
+  let tripId;
+  if (/^[A-F0-9]{32}$/.test(code)) {
+    const snap = await getDoc(doc(db, 'joinCodes', code));
+    if (!snap.exists()) return null;
+    tripId = snap.data().tripId;
+  } else if (/^[A-HJ-NP-Z2-9]{6}$/.test(code)) {
+    const snap = await getDoc(doc(db, 'shortCodes', code));
+    if (!snap.exists()) return null;
+    tripId = snap.data().tripId;
+  } else {
+    throw new Error('This invite is invalid or expired.');
+  }
+  await setDoc(doc(db, 'joinSessions', auth.currentUser.uid), { tripId, code });
+  const t = await getDoc(doc(db, 'trips', tripId));
   return t.exists() && !t.data().deleted ? { id: t.id, ...t.data() } : null;
 }
 

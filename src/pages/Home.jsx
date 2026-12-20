@@ -492,7 +492,7 @@ export default function Home() {
 
       <Sheet open={sheet === 'join'} onClose={() => { setQrScanning(false); setSheet(null); }} title="Join a trip 🎟️">
         <form className="stack" onSubmit={(e) => { e.preventDefault(); if (code.trim()) nav(`/join/${code.trim().toUpperCase()}`); }}>
-          <p className="muted">{demo ? 'Enter a local demo invite code.' : 'Enter a six-character code. The trip owner or an admin will approve your request.'}</p>
+          <p className="muted">{demo ? 'Enter a local demo invite code.' : 'Enter a valid six-character invite code or scan a QR invitation.'}</p>
           <input className="input code-input" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} minLength={6} maxLength={6} required placeholder="Invite code" autoCapitalize="characters" />
           <button className="btn primary block">Find trip</button>
         </form>

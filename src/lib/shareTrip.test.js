@@ -32,7 +32,7 @@ test('copies the invitation when native sharing is unavailable', async (t) => {
   assert.match(copied, /https:\/\/example\.test\/join\/ABC123/);
 });
 
-test('shares the six-character approval code separately from the private link', async (t) => {
+test('shares the six-character invite code separately from the private link', async (t) => {
   let copied;
   setup(t, { clipboard: { writeText: async (text) => { copied = text; } } });
   await shareTripInvite({ ...trip, joinCode: '0123456789ABCDEF0123456789ABCDEF', shortCode: 'ABC234' });

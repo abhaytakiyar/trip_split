@@ -1,50 +1,13 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { joinTrip, lookupCode, requestJoin, watchJoinRequest } from '../lib/db';
+import { joinTrip, lookupCode } from '../lib/db';
 import { tripBg, prettyDate } from '../lib/format';
 import { Avatar, AppFooter } from '../components/ui';
 import { effectiveEndDate } from '../lib/tripDates';
 
 export default function Join() {
-  const { code } = useParams();
-  const { demo } = useAuth();
-  return !demo && code.length === 6 ? <ShortJoin code={code} /> : <PrivateJoin />;
-}
-
-function ShortJoin({ code }) {
-  const { user } = useAuth();
-  const nav = useNavigate();
-  const [claimName, setClaimName] = useState('');
-  const [tripId, setTripId] = useState(null);
-  const [status, setStatus] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState('');
-  useEffect(() => {
-    if (!tripId) return undefined;
-    return watchJoinRequest(tripId, user.uid, setStatus, (error) => setErr(error.message));
-  }, [tripId, user.uid]);
-  const submit = async (event) => {
-    event.preventDefault();
-    setBusy(true); setErr('');
-    try { setTripId(await requestJoin(code, user, claimName)); setStatus('pending'); }
-    catch (error) { setErr(error.message); }
-    finally { setBusy(false); }
-  };
-  return <div className="page center"><div className="card glass stack">
-    <h2>Request to join</h2>
-    {!tripId ? <form className="stack" onSubmit={submit}>
-      <p className="muted">An owner or admin must approve code {code}. Your account name will be shown to them.</p>
-      <label>Existing guest name (optional)
-        <input className="input" value={claimName} onChange={(event) => setClaimName(event.target.value)} maxLength={40} />
-      </label>
-      <button className="btn primary" disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>
-    </form> : <p>{status === 'approved' ? 'Your request was approved. Open the trip from home.'
-      : status === 'rejected' ? 'Your request was rejected. Contact the trip owner.'
-        : 'Request sent. Waiting for the owner or an admin to approve it.'}</p>}
-    {err && <p className="error">{err}</p>}
-    <button className="btn ghost" onClick={() => nav('/')}>Go home</button>
-  </div><AppFooter /></div>;
+  return <PrivateJoin />;
 }
 
 function PrivateJoin() {

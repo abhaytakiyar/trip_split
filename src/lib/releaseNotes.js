@@ -6,6 +6,7 @@ export const RELEASE_NOTES = [
       'Trip end dates can now be left open and automatically follow the latest expense date.',
       'Personal and statement-imported expenses are included in Group spend and Insights.',
       'Unsynced expenses remain under their expense date and show a Pending sync label.',
+      'Six-character invite codes and QR/private links now both allow direct joining.',
       'Fixed the Trip timeline crash and refreshed the trip-card overlay clipping.',
       'Settlements now correctly update expense-specific and overall balances after confirmation.'
     ]
