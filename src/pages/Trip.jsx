@@ -9,7 +9,7 @@ import { useAuth } from '../context/AuthContext';
 import { watchTrip, watchExpenses, watchPayments, recordPayment, recordExpenseSettlement, reviewPayment, reversePayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, uid8 } from '../lib/db';
 import { computeBalances, expenseSettlementProgress, simplifyDebts, shareOf, trackedExpenseTotal } from '../lib/balances';
 import { confirmedSettlements, paymentsOf } from '../lib/payments';
-import { tripRole, tripIsReadOnly, canManageTrip, canEditExpense, canDeleteExpense, checkMemberLimit } from '../lib/permissions';
+import { tripRole, tripIsReadOnly, canManageTrip, canEditTrip, canEditExpense, canDeleteExpense, checkMemberLimit } from '../lib/permissions';
 import { shareTripInvite } from '../lib/shareTrip';
 import { CATEGORIES } from '../lib/classifier';
 import { money, prettyDate, prettyTime, dayLabel, daysBetween, todayISO, downloadCSV, haptic, tripBg } from '../lib/format';
@@ -94,6 +94,7 @@ export default function Trip() {
   const readOnly = tripIsReadOnly(trip);
   const role = readOnly ? null : tripRole(trip, user.uid);
   const canManage = canManageTrip(role);
+  const canEdit = canEditTrip(user, trip);
   const byId = useMemo(() => Object.fromEntries((trip?.members || []).map((m) => [m.id, m])), [trip]);
   const bal = useMemo(() => (trip ? computeBalances(trip.members, expenses) : null), [trip, expenses]);
   const debts = useMemo(() => (bal ? simplifyDebts(bal.net) : []), [bal]);
@@ -203,7 +204,7 @@ export default function Trip() {
         <div className="row between">
           <button className="icon-btn light" onClick={() => nav('/')} aria-label="Back"><ArrowLeft size={20} /></button>
           <div className="row gap">
-            {canManage && <button className="icon-btn light" onClick={() => open('editTrip')} aria-label="Edit trip"><Pencil size={18} /></button>}
+            {canEdit && <button className="icon-btn light" onClick={() => open('editTrip')} aria-label="Edit trip"><Pencil size={18} /></button>}
             {!readOnly && <button className="icon-btn light" onClick={() => setTab('crew')} aria-label="Invite"><Share2 size={18} /></button>}
             <button type="button" ref={settingsTrigger} className="icon-btn light" onClick={() => open('tripSettings')} aria-label="Trip settings" aria-haspopup="dialog"><MoreHorizontal size={20} /></button>
           </div>
@@ -272,7 +273,10 @@ export default function Trip() {
       <ImportSheet open={sheet === 'import'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expenses={expenses} />
       <Sheet open={sheet === 'editTrip'} onClose={() => setSheet(null)} title="Edit trip ✏️">
         <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDateAuto ? '' : trip.endDate, endDateAuto: trip.endDateAuto, budget: trip.budget || '' }}
-          submitLabel="Save changes" onSubmit={async (data) => { await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅'); }} />
+          submitLabel="Save changes" onSubmit={async (data) => {
+            if (!canEdit) return toast('Your trip permissions have changed', 'err');
+            await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅');
+          }} />
       </Sheet>
       <Sheet open={sheet === 'tripSettings'} onClose={closeSettings}
         title={pendingTripAction === 'delete' ? 'Delete trip' : pendingTripAction === 'leave' ? 'Leave trip' : 'Trip settings'}>

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { tripRole, canManageTrip, canEditExpense, canDeleteExpense, checkMemberLimit, tripIsReadOnly } from './permissions.js';
+import { tripRole, canManageTrip, canEditTrip, canDeleteTrip, canEditExpense, canDeleteExpense, checkMemberLimit, tripIsReadOnly } from './permissions.js';
 
 test('allows ten participants and treats larger trips as read-only', () => {
   assert.doesNotThrow(() => checkMemberLimit(10));
@@ -20,6 +20,16 @@ test('roles are scoped to active members and explicit ownership', () => {
   assert.equal(tripRole({ ...trip, memberUids: ['owner'] }, 'admin'), null);
   assert.equal(tripRole({ ...trip, ownerId: undefined }, 'owner'), null);
   assert.equal(tripRole({ ...trip, deleted: true }, 'owner'), null);
+});
+
+test('active members can edit trips but only owners can delete them', () => {
+  assert.equal(canEditTrip({ uid: 'owner' }, trip), true);
+  assert.equal(canEditTrip({ uid: 'admin' }, trip), true);
+  assert.equal(canEditTrip({ uid: 'member' }, trip), true);
+  assert.equal(canEditTrip({ uid: 'other' }, trip), false);
+  assert.equal(canDeleteTrip({ uid: 'owner' }, trip), true);
+  assert.equal(canDeleteTrip({ uid: 'admin' }, trip), false);
+  assert.equal(canDeleteTrip({ uid: 'member' }, trip), false);
 });
 
 test('active members may edit expenses, but may delete only their own', () => {

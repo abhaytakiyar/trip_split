@@ -21,7 +21,7 @@ export function canManageTrip(role) {
 }
 
 export function canEditTrip(user, trip) {
-  return Boolean(user?.uid && tripRole(trip, user.uid) && canManageTrip(tripRole(trip, user.uid)));
+  return Boolean(user?.uid && tripRole(trip, user.uid));
 }
 
 export function canDeleteTrip(user, trip) {

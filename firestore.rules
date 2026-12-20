@@ -317,10 +317,18 @@ service cloud.firestore {
         || (!transferActive(resource.data) && (
         (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'budget', 'members', 'guestRemovalIndex'
+            'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'endDateAuto', 'budget', 'members', 'guestRemovalIndex'
           ])
           && (owner(resource.data) || admin(resource.data))
           && (request.resource.data.members == resource.data.members || validGuestChanges(resource.data.members, request.resource.data.members))
+        )
+        ||
+        (
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'endDateAuto', 'budget'
+          ])
+          && active(resource.data)
+          && request.auth.uid in resource.data.memberUids
         )
         ||
         (

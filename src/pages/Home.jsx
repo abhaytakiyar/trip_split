@@ -4,7 +4,7 @@ import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2,
 import { useAuth } from '../context/AuthContext';
 import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchTripActivity } from '../lib/db';
 import { tripBg, prettyDate, daysBetween, todayISO, haptic, money, TRIP_CARD_HEIGHT } from '../lib/format';
-import { canManageTrip, tripIsReadOnly, tripRole } from '../lib/permissions';
+import { canManageTrip, canEditTrip, tripIsReadOnly, tripRole } from '../lib/permissions';
 import { balanceNoticeKey, loadViewedBalances, saveViewedBalance, tripAttention } from '../lib/tripAttention';
 import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus, unreadActivity } from '../lib/tripActivity';
 import { cameraQrErrorMessage, inviteCodeFromQrPayload, shareTripInvite } from '../lib/shareTrip';
@@ -220,23 +220,24 @@ export default function Home() {
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Camera scanning is not available in this browser. Enter the invite code manually or open TripSplit in a supported browser.');
         }
-        let permission;
-        if (navigator.permissions?.query) {
-          try {
-            permission = await navigator.permissions.query({ name: 'camera' });
-            if (permission.state === 'denied') {
-              throw new Error('Camera permission is blocked. Allow camera access in the browser/site settings, then retry.');
-            }
-          } catch (permissionError) {
-            if (permissionError?.name === 'NotAllowedError' || permissionError?.message?.includes('blocked')) throw permissionError;
-          }
-        }
+        const permissionStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false
+        });
+        permissionStream.getTracks().forEach((track) => track.stop());
         const { Html5Qrcode } = await import('html5-qrcode');
         if (!active) return;
         scanner = new Html5Qrcode('join-qr-reader');
         scannerRef.current = scanner;
+        let cameraConfig = { facingMode: { ideal: 'environment' } };
+        try {
+          const cameras = await Html5Qrcode.getCameras();
+          if (cameras.length) cameraConfig = { deviceId: { exact: cameras[cameras.length - 1].id } };
+        } catch {
+          cameraConfig = { facingMode: { ideal: 'environment' } };
+        }
         await scanner.start(
-          { facingMode: { ideal: 'environment' } },
+          cameraConfig,
           { fps: 10, qrbox: { width: 240, height: 240 } },
           (payload) => {
             if (scannerHandledRef.current) return;
@@ -285,6 +286,7 @@ export default function Home() {
   const selectedTrip = trips?.find((t) => t.id === selectedTripId);
   const role = tripIsReadOnly(selectedTrip) ? null : tripRole(selectedTrip, user.uid);
   const canManage = canManageTrip(role);
+  const canEdit = canEditTrip(user, selectedTrip);
   const openActions = (id, trigger, fromTouch = false) => {
     actionTrigger.current = trigger;
     openingTouch.current = fromTouch;
@@ -522,16 +524,16 @@ export default function Home() {
         <div className="stack">
           {tripIsReadOnly(selectedTrip) ? <p className="muted">This trip is read-only until its participants are reviewed.</p>
             : <button type="button" className="btn ghost block" disabled={busyAction} onClick={share}><Share2 size={18} /> Share trip</button>}
-          {canManage && <button type="button" className="btn ghost block" disabled={busyAction} onClick={() => setSheet('editTrip')}><Pencil size={18} /> Edit trip</button>}
+          {canEdit && <button type="button" className="btn ghost block" disabled={busyAction} onClick={() => setSheet('editTrip')}><Pencil size={18} /> Edit trip</button>}
           {role === 'owner' && <button type="button" className="btn danger block" disabled={busyAction} onClick={() => setSheet('deleteTrip')}><Trash2 size={18} /> Delete trip</button>}
         </div>
       </Sheet>
 
-      <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canManage} onClose={closeActions} title="Edit trip ✏️">
-        {selectedTrip && canManage && <TripForm
+      <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canEdit} onClose={closeActions} title="Edit trip ✏️">
+        {selectedTrip && canEdit && <TripForm
           initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => {
-            if (!canManageTrip(tripRole(selectedTrip, user.uid))) return toast('Your trip permissions have changed', 'err');
+            if (!canEditTrip(user, selectedTrip)) return toast('Your trip permissions have changed', 'err');
             setBusyAction(true);
             try {
               await updateTrip(selectedTrip.id, data);

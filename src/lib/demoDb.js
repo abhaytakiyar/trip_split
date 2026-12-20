@@ -262,8 +262,11 @@ export async function createTrip(user, data, extraNames = []) {
 }
 
 export async function updateTrip(tripId, data) {
-  tripChangeTypes(state.trips[tripId], data).forEach((type) => addActivity(tripId, type));
-  state.trips[tripId] = { ...state.trips[tripId], ...data };
+  const trip = state.trips[tripId];
+  if (!trip || trip.deleted || !trip.memberUids?.includes(DEMO_UID)) throw new Error('You are not a member of this trip');
+  if (data.deleted) throw new Error('Only the owner can delete this trip');
+  tripChangeTypes(trip, data).forEach((type) => addActivity(tripId, type));
+  state.trips[tripId] = { ...trip, ...data };
   commit();
 }
 
