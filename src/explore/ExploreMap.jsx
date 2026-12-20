@@ -8,6 +8,7 @@ import { effectiveEndDate } from '../lib/tripDates';
 import { demoLocations, hasLocation, searchTrips, TAGS, TAG_COLORS, tripFeatures } from './geo';
 import { MAP_STYLES } from './mapStyles';
 import { dismissMapHint, mapStateKey, readMapHint, readMapState, saveMapState } from './persist';
+import PlaceCredit from './PlaceCredit';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import './explore.css';
 
@@ -255,6 +256,7 @@ export default function ExploreMap() {
           {matches.length ? matches.map((trip) => <button type="button" key={trip.id} onClick={() => selectTrip(trip)}>
             <strong>{trip.name}</strong><small>{hasLocation(trip) ? trip.placeName || 'Location set' : 'No location set'}</small>
           </button>) : <div role="status">No matching trips</div>}
+          <PlaceCredit />
         </div>}
       </div>
     </div>
@@ -276,12 +278,14 @@ export default function ExploreMap() {
     </div>}
     {(offline || mapUnavailable) && filtered.length > 0 && <div className="explore-offline-list" aria-label="Trips with locations">
       {filtered.map((trip) => <button type="button" key={trip.id} onClick={() => setSelectedId(trip.id)}>{trip.name} · {trip.placeName || 'Location'}</button>)}
+      <PlaceCredit />
     </div>}
     {selected && <div className="explore-card">
       <button type="button" className="explore-card-close" aria-label="Close trip preview" onClick={() => setSelectedId(null)}><X size={18} /></button>
       <h2>{selected.name}</h2>
       <div className="explore-card-place"><span>{selected.placeName || (hasLocation(selected) ? 'Unnamed location' : 'No location set')}</span>
         {selected.tag && <span className="explore-tag" style={{ backgroundColor: TAG_COLORS[selected.tag] || '#777' }}>{selected.tag}</span>}</div>
+      {selected.placeName && <PlaceCredit />}
       <p>{prettyDate(selected.startDate)} – {prettyDate(effectiveEndDate(selected))} · {selected.members?.length || 0} members</p>
       <Link className="btn primary" to={`/trip/${encodeURIComponent(selected.id)}`}>Open trip</Link>
     </div>}

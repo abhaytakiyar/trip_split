@@ -2,7 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MapPin } from 'lucide-react';
 import { CustomSelect } from '../components/ui';
-import { hasLocation, TAGS } from './geo';
+import { hasLocation, placeSearchResults, TAGS } from './geo';
+import PlaceCredit from './PlaceCredit';
 
 export default function LocationPicker({ location, onChange }) {
   const [query, setQuery] = useState(location.placeName || '');
@@ -69,25 +70,25 @@ export default function LocationPicker({ location, onChange }) {
   const search = async (term) => {
     if (!navigator.onLine) { setMessage('Go online to search for a place'); return; }
     if (!term.trim()) { setMessage('Enter a place to search.'); return; }
+    if (!import.meta.env.VITE_GEOAPIFY_API_KEY?.trim()) {
+      setMessage('Place search is unavailable right now. Please try again later.');
+      return;
+    }
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     const timeout = setTimeout(() => controller.abort(), 8000);
     setBusy(true); setMessage(''); setResults([]);
     try {
-      const url = new URL('https://photon.komoot.io/api/');
-      url.searchParams.set('q', term.trim());
+      const url = new URL('https://api.geoapify.com/v1/geocode/autocomplete');
+      url.searchParams.set('text', term.trim());
       url.searchParams.set('limit', '5');
+      url.searchParams.set('apiKey', import.meta.env.VITE_GEOAPIFY_API_KEY.trim());
       const response = await fetch(url, { signal: controller.signal });
       if (!response.ok) throw new Error(`Search failed (${response.status}).`);
       const data = await response.json();
       if (request.current !== controller || controller.signal.aborted) return;
-      const places = (Array.isArray(data.features) ? data.features : []).map((feature) => {
-        const [lng, lat] = feature.geometry?.coordinates || [];
-        const p = feature.properties || {};
-        const name = [...new Set([p.name, p.city, p.state, p.country].filter(Boolean))].join(', ').slice(0, 100);
-        return { name, lat, lng };
-      }).filter((place) => place.name && hasLocation(place)).slice(0, 5);
+      const places = placeSearchResults(data);
       setResults(places);
       if (!places.length) setMessage('No places found.');
     } catch (error) {
@@ -127,8 +128,10 @@ export default function LocationPicker({ location, onChange }) {
             <MapPin size={16} aria-hidden="true" /><span><strong>{name}</strong>{details.length > 0 && <small>{details.join(', ')}</small>}</span>
           </button>;
         })}
+        <PlaceCredit />
       </div>, searchRow.current.closest('[role="dialog"]') || document.body
     )}
+    <PlaceCredit />
     <CustomSelect label="Trip tag" value={location.tag || ''} onChange={(tag) => onChange({ tag })}
       options={[{ value: '', label: 'No tag' }, ...TAGS.map((tag) => ({ value: tag, label: tag }))]} />
     {(hasLocation(location) || location.placeName || location.tag) && <button type="button" className="btn ghost"

@@ -9,6 +9,16 @@ export function hasLocation(trip) {
     && typeof trip.lng === 'number' && Number.isFinite(trip.lng) && trip.lng >= -180 && trip.lng <= 180;
 }
 
+export function placeSearchResults(data) {
+  if (!Array.isArray(data?.features)) throw new Error('Invalid place search response.');
+  return data.features.map((feature) => {
+    const [lng, lat] = feature.geometry?.coordinates || [];
+    const properties = feature.properties || {};
+    const name = (properties.formatted || [...new Set([properties.name, properties.city, properties.state, properties.country].filter(Boolean))].join(', ')).slice(0, 100);
+    return { name, lat, lng };
+  }).filter((place) => place.name && hasLocation(place)).slice(0, 5);
+}
+
 export function searchTrips(trips, query) {
   const term = query.trim().toLocaleLowerCase();
   if (!term) return [];

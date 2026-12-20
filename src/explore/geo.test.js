@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { demoLocations, hasLocation, searchTrips, tripFeatures, validateLocation } from './geo.js';
+import { demoLocations, hasLocation, placeSearchResults, searchTrips, tripFeatures, validateLocation } from './geo.js';
 import { dismissMapHint, mapStateKey, readMapHint, readMapState, saveMapState } from './persist.js';
 
 test('only valid coordinates become map features and demo samples do not overwrite saved locations', () => {
@@ -29,6 +29,22 @@ test('searches trip names and places without requiring a location', () => {
   assert.deepEqual(searchTrips(trips, 'TRIP').map((trip) => trip.id), ['a', 'b']);
   assert.deepEqual(searchTrips(trips, 'missing'), []);
   assert.deepEqual(searchTrips(trips, ' '), []);
+});
+
+test('reads place suggestions with valid names and coordinates', () => {
+  const feature = (formatted, coordinates) => ({ properties: { formatted }, geometry: { coordinates } });
+  const results = placeSearchResults({ features: [
+    feature('Goa, India', [73.8, 15.4]),
+    feature('Invalid', [200, 15]),
+    { properties: { name: 'Panaji', city: 'Panaji', state: 'Goa', country: 'India' }, geometry: { coordinates: [73.82, 15.49] } },
+    feature('', [0, 0])
+  ] });
+  assert.deepEqual(results, [
+    { name: 'Goa, India', lat: 15.4, lng: 73.8 },
+    { name: 'Panaji, Goa, India', lat: 15.49, lng: 73.82 }
+  ]);
+  assert.deepEqual(placeSearchResults({ features: [] }), []);
+  assert.throws(() => placeSearchResults({}), /Invalid place search response/);
 });
 
 test('map preferences are per account, validated and tolerate storage failures', () => {

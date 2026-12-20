@@ -603,6 +603,9 @@ input[type='date']::-webkit-calendar-picker-indicator { filter: invert(1); }
 .location-results button > span { min-width: 0; display: grid; gap: 2px; }
 .location-results button strong { font-size: 0.85rem; overflow-wrap: anywhere; }
 .location-results button small { color: var(--muted); font-size: 0.75rem; overflow-wrap: anywhere; }
+.place-credit { display: block; font-size: 0.72rem; }
+.place-credit a { color: inherit; text-decoration: underline; }
+.location-results .place-credit { position: sticky; bottom: -5px; padding: 6px 10px; background: var(--pop); }
 @keyframes location-results-in { from { opacity: 0; transform: translateY(-4px); } }
 .custom-select-trigger { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; font-weight: 600; background: var(--field); color: var(--text); }
 .custom-select-trigger:disabled { cursor: not-allowed; opacity: 0.6; }
