@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Sun, Moon, SunMoon, ChevronDown, Check } from 'lucide-react';
 import { colorFor, initials, haptic } from '../lib/format';
 import { RELEASE_NOTES } from '../lib/releaseNotes';
@@ -9,14 +10,38 @@ const THEME_OPTS = [['system', 'Auto', SunMoon], ['light', 'Light', Sun], ['dark
 
 export function CustomSelect({ label, value, options, onChange, disabled = false, ariaLabel, className = '' }) {
   const [open, setOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState({ left: 0, top: 0, width: 0, placement: 'bottom' });
   const wrapper = useRef(null);
   const trigger = useRef(null);
+  const menu = useRef(null);
   const selected = options.find((option) => option.value === value) || options[0];
+
+  const positionMenu = useCallback(() => {
+    const triggerRect = trigger.current?.getBoundingClientRect();
+    if (!triggerRect) return;
+    const estimatedHeight = Math.min(260, options.length * 40 + 12);
+    const edge = 12;
+    const preferredWidth = Math.max(triggerRect.width, 190);
+    const viewportWidth = window.innerWidth;
+    const width = Math.min(preferredWidth, viewportWidth - edge * 2);
+    let left = triggerRect.left;
+    left = Math.max(edge, Math.min(left, viewportWidth - width - edge));
+    const roomBelow = window.innerHeight - triggerRect.bottom;
+    const placement = roomBelow >= estimatedHeight + edge || roomBelow >= triggerRect.top ? 'bottom' : 'top';
+    const top = placement === 'bottom'
+      ? triggerRect.bottom + 6
+      : Math.max(edge, triggerRect.top - estimatedHeight - 6);
+    setMenuPosition({ left, top, width, placement });
+  }, [options.length]);
 
   useEffect(() => {
     if (!open) return undefined;
+    positionMenu();
+    window.addEventListener('resize', positionMenu);
+    window.addEventListener('scroll', positionMenu, true);
     const closeOutside = (event) => {
-      if (!wrapper.current?.contains(event.target)) setOpen(false);
+      if (!wrapper.current?.contains(event.target) && !menu.current?.contains(event.target)
+        && !event.target.closest('.custom-select-backdrop')) setOpen(false);
     };
     const closeEscape = (event) => {
       if (event.key === 'Escape') {
@@ -27,6 +52,8 @@ export function CustomSelect({ label, value, options, onChange, disabled = false
     document.addEventListener('pointerdown', closeOutside);
     document.addEventListener('keydown', closeEscape);
     return () => {
+      window.removeEventListener('resize', positionMenu);
+      window.removeEventListener('scroll', positionMenu, true);
       document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('keydown', closeEscape);
     };
@@ -34,8 +61,9 @@ export function CustomSelect({ label, value, options, onChange, disabled = false
 
   const choose = (option) => {
     onChange(option.value);
+    trigger.current?.blur();
     setOpen(false);
-    trigger.current?.focus();
+    window.requestAnimationFrame(() => trigger.current?.focus());
   };
 
   return (
@@ -45,14 +73,28 @@ export function CustomSelect({ label, value, options, onChange, disabled = false
         aria-haspopup="listbox" aria-expanded={open} disabled={disabled}
         onClick={() => setOpen((current) => !current)}
         onKeyDown={(event) => {
-          if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+          if (event.key === 'ArrowDown' || event.key === 'ArrowUp' || event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
             setOpen(true);
+            window.requestAnimationFrame(() => {
+              const controls = menu.current?.querySelectorAll('[role="option"]');
+              const selectedIndex = options.findIndex((option) => option.value === value);
+              controls?.[Math.max(selectedIndex, 0)]?.focus();
+            });
           }
         }}>
         <span>{selected?.label}</span><ChevronDown size={15} className={open ? 'open' : ''} />
       </button>
-      {open && <div className="custom-select-menu" role="listbox" aria-label={`${ariaLabel || label || 'Select'} options`}>
+      {open && createPortal(<>
+        <button type="button" className="custom-select-backdrop" aria-label="Close options" onClick={() => { setOpen(false); trigger.current?.focus(); }} />
+        <div ref={menu} className={`custom-select-menu ${menuPosition.placement}`} role="listbox"
+        aria-label={`${ariaLabel || label || 'Select'} options`}
+        style={{ position: 'fixed', left: menuPosition.left, top: menuPosition.top, right: 'auto', width: menuPosition.width }}>
+          <span className="custom-select-sheet-handle" aria-hidden="true" />
+          <div className="custom-select-sheet-heading">
+            <strong>{label || 'Select option'}</strong>
+            <button type="button" onClick={() => { setOpen(false); trigger.current?.focus(); }}>Done</button>
+          </div>
         {options.map((option, index) => (
           <button type="button" role="option" aria-selected={option.value === value} key={option.value}
             className={option.value === value ? 'selected' : ''} onClick={() => choose(option)}
@@ -60,14 +102,15 @@ export function CustomSelect({ label, value, options, onChange, disabled = false
               if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
                 event.preventDefault();
                 const offset = event.key === 'ArrowDown' ? 1 : -1;
-                const controls = wrapper.current?.querySelectorAll('.custom-select-menu button');
+                const controls = menu.current?.querySelectorAll('[role="option"]');
                 controls?.[(index + offset + options.length) % options.length]?.focus();
               }
             }}>
             <span>{option.label}</span>{option.value === value && <Check size={15} />}
           </button>
         ))}
-      </div>}
+        </div>
+      </>, document.body)}
     </div>
   );
 }

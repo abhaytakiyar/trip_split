@@ -9,7 +9,7 @@ export const ACTIVITY_LABELS = {
   trip_updated: 'Trip details changed'
 };
 
-const TRIP_FIELDS = ['name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'budget'];
+const TRIP_FIELDS = ['name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'budget', 'lat', 'lng', 'placeName', 'tag'];
 
 export function loadActivityReadStatus(storage, uid) {
   const ids = JSON.parse(storage.getItem(`tripsplit-activity-seen-${uid}`) || '[]');

@@ -6,10 +6,11 @@ import { checkMemberLimit } from '../lib/permissions';
 import CoverCropper from './CoverCropper';
 import DatePicker from './DatePicker';
 import { CustomSelect } from './ui';
+import LocationPicker from '../explore/LocationPicker';
 
 const EMOJIS = ['🏝️', '🏔️', '🏕️', '🌆', '🚗', '🏖️', '🗼', '🎉', '🛕', '🌋', '🚂', '🛳️', '🍻', '❄️'];
 
-export default function TripForm({ initial, withFriends, onSubmit, submitLabel = 'Create trip' }) {
+export default function TripForm({ initial, withFriends, canEditLocation = false, onSubmit, submitLabel = 'Create trip' }) {
   const [t, setT] = useState(() => initial || {
     name: '', emoji: '🏝️', theme: 0, currency: 'INR', startDate: todayISO(), endDate: '', endDateAuto: true, budget: ''
   });
@@ -117,6 +118,7 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
         </label>
         <label className="field"><span>Budget (optional)</span><input className="input" type="number" inputMode="decimal" min="0" value={t.budget} onChange={(e) => set('budget', e.target.value)} placeholder="0" /></label>
       </div>
+      {canEditLocation && <LocationPicker location={t} onChange={(values) => setT((previous) => ({ ...previous, ...values }))} />}
 
       {withFriends && (
         <div className="field">

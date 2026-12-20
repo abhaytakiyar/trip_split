@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell, Users, Check, Camera } from 'lucide-react';
+import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell, Users, Check, Camera, Map } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchTripActivity } from '../lib/db';
 import { tripBg, prettyDate, daysBetween, todayISO, haptic, money, TRIP_CARD_HEIGHT } from '../lib/format';
@@ -446,6 +446,7 @@ export default function Home() {
         </button>
       </div>
 
+      <Link className="btn ghost block explore-entry" to="/explore"><Map size={17} /> Explore map</Link>
       <div className="section-heading">
         <h2 className="section-title">Your trips</h2>
         <span>{activeTrips.length} {activeTrips.length === 1 ? 'trip' : 'trips'}</span>
@@ -557,7 +558,8 @@ export default function Home() {
 
       <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canEdit} onClose={closeActions} title="Edit trip ✏️">
         {selectedTrip && canEdit && <Suspense fallback={<DialogFallback />}><TripForm
-          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '' }}
+          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '', ...(canManage ? Object.fromEntries(['lat', 'lng', 'placeName', 'tag'].filter((key) => key in selectedTrip).map((key) => [key, selectedTrip[key]])) : {}) }}
+          canEditLocation={canManage}
           submitLabel="Save changes" onSubmit={async (data) => {
             if (!canEditTrip(user, selectedTrip)) return toast('Your trip permissions have changed', 'err');
             setBusyAction(true);

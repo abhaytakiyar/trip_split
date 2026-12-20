@@ -1,6 +1,16 @@
 // Add new releases at the beginning, keeping earlier releases unchanged.
 export const RELEASE_NOTES = [
   {
+    version: '1.6.0',
+    changes: [
+      'Explore your trips on a private map with search, filters, trip previews and map styles.',
+      'Owners and admins can add a place and tag to trips they manage.',
+      'Withdraw pending payment requests and see clearer settlement guidance.',
+      'Improved mobile layouts, keyboard accessibility and trip actions.',
+      'Updated Firestore rules must be deployed to save trip locations.'
+    ]
+  },
+  {
     version: '1.5.0',
     changes: [
       'Trip end dates can now be left open and automatically follow the latest expense date.',

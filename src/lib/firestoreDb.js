@@ -14,6 +14,7 @@ import { decodeExpense, encodeExpense } from './financialProof';
 import { tripChangeTypes } from './tripActivity';
 import { reassignGuestTransaction } from './guestReassignment';
 import { applyJoinRequestMember } from './joinRequest';
+import { validateLocation } from '../explore/geo';
 
 export const uid8 = () => Math.random().toString(36).slice(2, 10);
 
@@ -36,13 +37,13 @@ export function meAsMember(user) {
   };
 }
 
-export function watchMyTrips(uid, cb) {
+export function watchMyTrips(uid, cb, onError) {
   const q = query(collection(db, 'trips'), where('memberUids', 'array-contains', uid));
   return onSnapshot(q, (snap) => {
     const trips = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((t) => !t.deleted);
     trips.sort((a, b) => (b.startDate || '').localeCompare(a.startDate || ''));
     cb(trips);
-  }, (e) => { console.error(e); cb([]); });
+  }, (e) => { console.error(e); if (onError) onError(e); else cb([]); });
 }
 
 export function watchTrip(tripId, cb, onErr) {
@@ -219,6 +220,13 @@ export async function reviewPayment(tripId, paymentId, uid, confirmed) {
   await batch.commit();
 }
 
+export async function withdrawPayment(tripId, paymentId, uid) {
+  if (auth.currentUser?.uid !== uid) throw new Error('Sign in before withdrawing a payment request.');
+  await updateDoc(doc(db, 'trips', tripId, 'payments', paymentId), {
+    status: 'withdrawn', withdrawnBy: uid, withdrawnAt: serverTimestamp()
+  });
+}
+
 export async function reversePayment(tripId, paymentId, uid, reason = '') {
   if (auth.currentUser?.uid !== uid) throw new Error('Sign in before reversing a payment.');
   await updateDoc(doc(db, 'trips', tripId, 'payments', paymentId), {
@@ -260,6 +268,7 @@ export async function createTrip(user, data, extraNames = []) {
 }
 
 export async function updateTrip(tripId, data) {
+  validateLocation(data);
   const ref = doc(db, 'trips', tripId);
   await runTransaction(db, async (tx) => {
     const snapshot = await tx.get(ref);

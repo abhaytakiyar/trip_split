@@ -13,6 +13,7 @@ export const watchTripActivity = (...a) => impl.watchTripActivity(...a);
 export const recordPayment = (...a) => impl.recordPayment(...a);
 export const recordExpenseSettlement = (...a) => impl.recordExpenseSettlement(...a);
 export const reviewPayment = (...a) => impl.reviewPayment(...a);
+export const withdrawPayment = (...a) => impl.withdrawPayment(...a);
 export const reversePayment = (...a) => impl.reversePayment(...a);
 export const createTrip = (...a) => impl.createTrip(...a);
 export const updateTrip = (...a) => impl.updateTrip(...a);

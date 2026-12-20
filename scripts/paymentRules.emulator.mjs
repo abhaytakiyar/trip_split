@@ -19,7 +19,7 @@ async function client(name) {
 }
 after(async () => Promise.all(apps.map(deleteApp)));
 
-test('only the recipient can confirm a pending payment and its amounts are immutable', async () => {
+test('only the recipient can review and only the payer can withdraw a pending payment', async () => {
   const payer = await client('payment-payer');
   const recipient = await client('payment-recipient');
   const outsider = await client('payment-outsider');
@@ -55,6 +55,16 @@ test('only the recipient can confirm a pending payment and its amounts are immut
   await confirm.commit();
   assert.equal((await getDoc(payerPayment)).data().status, 'confirmed');
   await assert.rejects(updateDoc(recipientPayment, { status: 'rejected', reviewedBy: recipient.uid, reviewedAt: serverTimestamp() }), { code: 'permission-denied' });
+  await assert.rejects(updateDoc(payerPayment, { status: 'withdrawn', withdrawnBy: payer.uid, withdrawnAt: serverTimestamp() }), { code: 'permission-denied' });
+  const pendingPayer = doc(payer.db, 'trips', tripId, 'payments', 'withdraw');
+  const pendingRecipient = doc(recipient.db, 'trips', tripId, 'payments', 'withdraw');
+  await setDoc(pendingPayer, payment);
+  await assert.rejects(updateDoc(pendingRecipient, { status: 'withdrawn', withdrawnBy: recipient.uid, withdrawnAt: serverTimestamp() }), { code: 'permission-denied' });
+  await assert.rejects(updateDoc(pendingPayer, { status: 'withdrawn', amount: 50, withdrawnBy: payer.uid, withdrawnAt: serverTimestamp() }), { code: 'permission-denied' });
+  await updateDoc(pendingPayer, { status: 'withdrawn', withdrawnBy: payer.uid, withdrawnAt: serverTimestamp() });
+  assert.equal((await getDoc(pendingPayer)).data().status, 'withdrawn');
+  await assert.rejects(updateDoc(pendingRecipient, { status: 'confirmed', reviewedBy: recipient.uid, reviewedAt: serverTimestamp() }), { code: 'permission-denied' });
+  await assert.rejects(updateDoc(pendingPayer, { status: 'withdrawn', withdrawnBy: payer.uid, withdrawnAt: serverTimestamp() }), { code: 'permission-denied' });
   const replacement = 'FEDCBAFEDCBAFEDCBAFEDCBAFEDCBAAA';
   const leave = writeBatch(recipient.db);
   leave.set(doc(recipient.db, 'joinCodes', replacement), { tripId, createdBy: recipient.uid });

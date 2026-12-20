@@ -13,6 +13,7 @@ const Login = lazy(() => import('./pages/Login'));
 const Home = lazy(() => import('./pages/Home'));
 const Trip = lazy(() => import('./pages/Trip'));
 const Join = lazy(() => import('./pages/Join'));
+const ExploreMap = lazy(() => import('./explore/ExploreMap'));
 
 function RouteFallback() {
   return <div className="splash" role="status" aria-label="Loading"><div className="logo-orb"><Plane size={28} aria-hidden="true" /></div></div>;
@@ -45,6 +46,7 @@ export default function App() {
             <Route path="/login" element={<Login />} />
             <Route path="/" element={<Guard><Home /></Guard>} />
             <Route path="/trip/:id" element={<Guard><Trip /></Guard>} />
+            <Route path="/explore" element={<Guard><ExploreMap /></Guard>} />
             <Route path="/join/:code" element={<Guard><Join /></Guard>} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

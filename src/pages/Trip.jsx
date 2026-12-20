@@ -6,7 +6,7 @@ import {
   Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound, Check, ChevronDown
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { watchTrip, watchExpenses, watchPayments, recordPayment, recordExpenseSettlement, reviewPayment, reversePayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, uid8 } from '../lib/db';
+import { watchTrip, watchExpenses, watchPayments, recordPayment, recordExpenseSettlement, reviewPayment, withdrawPayment, reversePayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, uid8 } from '../lib/db';
 import { computeBalances, expenseSettlementProgress, filterAndSortSplurges, simplifyDebts, shareOf, trackedExpenseTotal } from '../lib/balances';
 import { confirmedSettlements, paymentsOf } from '../lib/payments';
 import { tripRole, tripIsReadOnly, canManageTrip, canEditTrip, canEditExpense, canDeleteExpense, checkMemberLimit } from '../lib/permissions';
@@ -67,7 +67,11 @@ export default function Trip() {
   const [busyTripAction, setBusyTripAction] = useState(false);
   const [pendingTripAction, setPendingTripAction] = useState(null);
   const [expenseSettlement, setExpenseSettlement] = useState(null);
+  const [withdrawal, setWithdrawal] = useState(null);
+  const [withdrawing, setWithdrawing] = useState(false);
   const settingsTrigger = useRef(null);
+  const addTrigger = useRef(null);
+  const tabsRef = useRef(null);
 
   const trip = useMemo(() => {
     if (!storedTrip || !demo || !demoProfile) return storedTrip;
@@ -109,6 +113,17 @@ export default function Trip() {
   useEffect(() => {
     if (tab === 'insights' && spends.length === 0) setTab('feed');
   }, [tab, spends.length]);
+  useEffect(() => {
+    if (!fab) return undefined;
+    const closeOnEscape = (event) => {
+      if (event.key === 'Escape') {
+        setFab(false);
+        addTrigger.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', closeOnEscape);
+    return () => document.removeEventListener('keydown', closeOnEscape);
+  }, [fab]);
 
   if (trip === undefined) return <div className="splash"><div className="logo-orb">{'🧳'}</div></div>;
   if (trip === null || !isMember) return (
@@ -123,6 +138,22 @@ export default function Trip() {
   };
   const open = (name, opts = {}) => { haptic(); setFab(false); setEditing(opts.expense || null); setPreset(opts.preset || null); setSheet(name); };
   const closeSettings = () => { setPendingTripAction(null); setSheet(null); settingsTrigger.current?.focus(); };
+  const openInvites = () => {
+    setTab('crew');
+    window.requestAnimationFrame(() => tabsRef.current?.scrollIntoView({ block: 'start' }));
+  };
+  const requestWithdrawal = role && !readOnly && paymentsLoaded && !paymentError ? setWithdrawal : undefined;
+  const confirmWithdrawal = async () => {
+    if (!withdrawal || withdrawing) return;
+    setWithdrawing(true);
+    try {
+      await withdrawPayment(trip.id, withdrawal.id, user.uid);
+      setWithdrawal(null);
+      toast('Payment request withdrawn');
+    } catch (error) {
+      toast(error.message, 'err');
+    } finally { setWithdrawing(false); }
+  };
 
   const exportCSV = () => {
     const names = Object.fromEntries(trip.members.map((m) => [m.id, m.name]));
@@ -204,7 +235,7 @@ export default function Trip() {
   </>;
 
   return (
-    <div className="page trip-page">
+    <div className={`page trip-page ${tab === 'feed' && role ? 'has-fab' : ''}`}>
       <div className={`trip-hero ${trip.cover ? 'has-cover' : ''}`} style={{ background: tripBg(trip, { lightCoverOverlay: true }) }}>
         <div className="row between">
           <button className="icon-btn light" onClick={() => nav('/')} aria-label="Back"><ArrowLeft size={20} /></button>
@@ -235,9 +266,9 @@ export default function Trip() {
         <button className="action-import" onClick={() => open('import')}><FileUp size={20} /><span>Import</span></button>
       </div>}
 
-      <nav className="tabs">
+      <nav className="tabs" ref={tabsRef}>
         {visibleTabs.map(([k, label, Icon]) => (
-          <button key={k} className={tab === k ? 'on' : ''} onClick={() => { haptic(5); setTab(k); }}>
+          <button key={k} className={tab === k ? 'on' : ''} onClick={() => { haptic(5); setFab(false); setTab(k); }}>
             <Icon size={18} /><span>{label}</span>
           </button>
         ))}
@@ -245,22 +276,27 @@ export default function Trip() {
 
       <div className="tab-body" key={tab}>
         {tab === 'feed' && <Feed {...{
-          trip, expenses, payments, byId, me, role, expensesLoaded,
+          trip, expenses, payments, byId, me, role, demo, expensesLoaded,
           canSettle: paymentsLoaded && !paymentError && !expenseError && !readOnly,
+          onInvite: role && !readOnly ? openInvites : undefined, onWithdraw: requestWithdrawal,
           onSettle: (expense, debt) => setExpenseSettlement({ expense, debt: { ...debt, idempotencyKey: makeSettlementId() } }),
           onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import')
         }} />}
-        {tab === 'balances' && <Balances {...{ trip, expenses, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }} />}
+        {tab === 'balances' && <Balances {...{ trip, expenses, bal, debts, byId, me, user, demo, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }}
+          onInvite={role && !readOnly ? openInvites : undefined} onWithdraw={requestWithdrawal} />}
         {tab === 'insights' && <Insights {...{ trip, spends, bal, byId, total, me }} />}
         {tab === 'crew' && <Crew {...{ trip, me, user, demo, role, expenses, drafts, toast, readOnly }} />}
       </div>
 
-      {tab === 'feed' && role && fab && <div className="fab-backdrop" onClick={() => setFab(false)} />}
-      {tab === 'feed' && role && <div className={`fab-wrap ${fab ? 'open' : ''}`}>
-        <button className="fab-item" onClick={() => open('import')}><FileUp size={18} /> Import statement</button>
-        <button className="fab-item" onClick={() => open('expense')}><Plus size={18} /> Add expense</button>
-        <button className="fab" onClick={() => { haptic(); setFab(!fab); }} aria-label="Add"><Plus size={28} /></button>
-      </div>}
+      {tab === 'feed' && role && <>
+        {fab && <div className="fab-backdrop" onClick={() => setFab(false)} />}
+        <div className={`fab-wrap ${fab ? 'open' : ''}`}>
+          <button type="button" className="fab-item" tabIndex={fab ? 0 : -1} aria-hidden={!fab} onClick={() => open('import')}><FileUp size={18} /> Import statement</button>
+          <button type="button" className="fab-item" tabIndex={fab ? 0 : -1} aria-hidden={!fab} onClick={() => open('expense')}><Plus size={18} /> Add expense</button>
+          <button type="button" ref={addTrigger} className="fab" onClick={() => { haptic(); setFab(!fab); }}
+            aria-label="Add expense or import" aria-expanded={fab}><Plus size={28} /></button>
+        </div>
+      </>}
 
       <Suspense fallback={<SheetFallback />}>
         <ExpenseSheet open={sheet === 'expense'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expense={editing} preset={preset}
@@ -284,7 +320,8 @@ export default function Trip() {
       </Suspense>
       <Sheet open={sheet === 'editTrip'} onClose={() => setSheet(null)} title="Edit trip ✏️">
         <Suspense fallback={<SheetFallback />}>
-          <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDateAuto ? '' : trip.endDate, endDateAuto: trip.endDateAuto, budget: trip.budget || '' }}
+          <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDateAuto ? '' : trip.endDate, endDateAuto: trip.endDateAuto, budget: trip.budget || '', ...(canManage ? Object.fromEntries(['lat', 'lng', 'placeName', 'tag'].filter((key) => key in trip).map((key) => [key, trip[key]])) : {}) }}
+            canEditLocation={canManage}
             submitLabel="Save changes" onSubmit={async (data) => {
               if (!canEdit) return toast('Your trip permissions have changed', 'err');
               await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅');
@@ -305,6 +342,13 @@ export default function Trip() {
               : role && <button type="button" className="btn danger block" disabled={busyTripAction} onClick={requestLeave}><LogOut size={18} /> Leave trip</button>}
           </div>}
       </Sheet>
+      <Sheet open={Boolean(withdrawal)} onClose={() => { if (!withdrawing) setWithdrawal(null); }}
+        title="Withdraw payment request" closeDisabled={withdrawing}>
+        {withdrawal && <ActionConfirmation
+          message={<>Withdraw your request for <b>{money(withdrawal.amount, cur)}</b> to {byId[withdrawal.to]?.name || 'the recipient'}?</>}
+          detail="This only withdraws the request. It does not undo a money transfer."
+          confirmLabel="Withdraw request" busy={withdrawing} onConfirm={confirmWithdrawal} onCancel={() => setWithdrawal(null)} />}
+      </Sheet>
       <AppFooter />
       <Confetti fire={party} />
     </div>
@@ -312,7 +356,7 @@ export default function Trip() {
 }
 
 /* ---------------------------------- Timeline ---------------------------------- */
-function Feed({ trip, expenses, payments = [], byId, me, role, expensesLoaded = true, canSettle, onSettle, onOpen, onAdd, onImport }) {
+function Feed({ trip, expenses, payments = [], byId, me, role, demo, expensesLoaded = true, canSettle, onSettle, onOpen, onAdd, onImport, onInvite, onWithdraw }) {
   const [q, setQ] = useState('');
   const tripEndDate = effectiveEndDate(trip);
   const [filter, setFilter] = useState('all');
@@ -376,7 +420,8 @@ function Feed({ trip, expenses, payments = [], byId, me, role, expensesLoaded = 
                 </div>
                 <small className="muted">{money(dayTotal, trip.currency)}</small>
               </div>
-              {items.map((e, i) => <ExpenseRow key={e.id} e={e} trip={trip} byId={byId} me={me} payments={payments}
+              {items.map((e, i) => <ExpenseRow key={e.id} e={e} trip={trip} byId={byId} me={me} payments={payments} demo={demo}
+                onInvite={onInvite} onWithdraw={onWithdraw}
                 onSettle={canSettle && role ? (expense, debt) => onSettle(expense, debt) : undefined}
                 onClick={e.type !== 'settlement' && canEditExpense(role) ? () => onOpen(e) : undefined} delay={i} />)}
             </section>
@@ -388,11 +433,21 @@ function Feed({ trip, expenses, payments = [], byId, me, role, expensesLoaded = 
   );
 }
 
-function ExpenseRow({ e, trip, byId, me, payments = [], onClick, onSettle, delay }) {
+function UnavailableRecipient({ member, demo, onInvite }) {
+  if (!member) return null;
+  return <div className="unavailable-recipient">
+    <span>{member.uid ? `${member.name} is no longer an active member and cannot confirm a settlement.`
+      : `${member.name} must join before you can request a settlement.`}
+      {!member.uid && demo && ' Demo invitations do not connect other devices.'}</span>
+    {!member.uid && !demo && onInvite && <button type="button" className="link" onClick={onInvite}>Invite {member.name}</button>}
+  </div>;
+}
+
+function ExpenseRow({ e, trip, byId, me, payments = [], demo, onClick, onSettle, onInvite, onWithdraw, delay }) {
   const cur = trip.currency;
   if (e.type === 'settlement') {
     return (
-      <button className="exp-row settle" onClick={onClick} disabled={!onClick} style={{ animationDelay: `${delay * 30}ms` }}>
+      <button type="button" className="exp-row settle" onClick={onClick} disabled={!onClick} style={{ animationDelay: `${delay * 30}ms` }}>
         <span className="cat-emoji settlement-emoji">🤝</span>
         <div className="grow"><b>{byId[e.paidBy]?.name} paid {byId[e.to]?.name}</b><small className="muted">Settlement{e.time && ` · ${prettyTime(e.time)}`}</small></div>
         <b className="pos">{money(e.amount, cur)}</b>
@@ -412,39 +467,55 @@ function ExpenseRow({ e, trip, byId, me, payments = [], onClick, onSettle, delay
   const settleDebts = settlement?.availableDebts.filter((debt) =>
     debt.from === me?.id && byId[debt.to]?.uid && trip.memberUids.includes(byId[debt.to].uid)
   ) || [];
+  const unavailableDebts = settlement?.availableDebts.filter((debt) =>
+    debt.from === me?.id && byId[debt.to]
+    && (!byId[debt.to].uid || !trip.memberUids.includes(byId[debt.to].uid))
+  ) || [];
+  const pendingRequests = payments.filter((payment) =>
+    payment.kind === 'expense_settlement' && payment.expenseId === e.id
+    && payment.status === 'pending' && payment.paidBy === me?.id
+  );
   return (
     <div className="expense-entry">
-      <button className={`exp-row ${e.flagged ? 'flagged' : ''} ${e.personal ? 'personal' : ''}`} onClick={onClick} disabled={!onClick} style={{ animationDelay: `${delay * 30}ms` }}>
-        <span className="cat-emoji" style={{ background: cat.color + '33' }}>{cat.emoji}</span>
-        <div className="grow">
-          <b className="ellipsis">{e.title}</b>
-          <small className="muted">
-            {e.time && `${prettyTime(e.time)} · `}{summary} paid{e.source === 'statement' && ' · 📄'}{e.personal && ' · personal'}
-            {e.flagged && <span className="flag-pill"><Flag size={10} /> {e.flagReasons?.[0] || 'Check'}</span>}
-            {e.pendingSync && <span className="sync-pill">Pending sync</span>}
-          </small>
-        </div>
-        <div className="amt">
-          <b>{money(e.amount, cur)}</b>
-          {settlement && settlement.status !== 'not_applicable' && <small className={settlement.status === 'settled' ? 'pos' : 'muted'}>
-            {settlement.status === 'settled' ? 'Fully settled' : `${money(settlement.settledCents / 100, cur)} settled · ${money(settlement.remainingCents / 100, cur)} left`}
-            {settlement.pendingCents > 0 && ` · ${money(settlement.pendingCents / 100, cur)} pending`}
-          </small>}
-          {!e.personal && me && (owed > 0.009
-            ? <small className="neg">you owe {money(owed, cur)}</small>
-            : lent > 0.009 && <small className="pos">you lent {money(lent, cur)}</small>)}
-        </div>
-      </button>
-      {onSettle && settleDebts.map((debt) => <button key={`${debt.from}-${debt.to}`} className="expense-settle-action"
-        onClick={() => onSettle(e, debt)}>
-        Settle with {byId[debt.to].name} · {money(debt.amount, cur)}
-      </button>)}
+      <div className={`exp-row ${e.flagged ? 'flagged' : ''} ${e.personal ? 'personal' : ''}`} style={{ animationDelay: `${delay * 30}ms` }}>
+        <button type="button" className="exp-row-main" onClick={onClick} disabled={!onClick}>
+          <span className="cat-emoji" style={{ background: cat.color + '33' }}>{cat.emoji}</span>
+          <div className="grow">
+            <b className="expense-title">{e.title}</b>
+            <small className="muted">
+              {e.time && `${prettyTime(e.time)} · `}{summary} paid{e.source === 'statement' && ' · 📄'}{e.personal && ' · personal'}
+              {e.flagged && <span className="flag-pill"><Flag size={10} /> {e.flagReasons?.[0] || 'Check'}</span>}
+              {e.pendingSync && <span className="sync-pill">Pending sync</span>}
+            </small>
+          </div>
+          <div className="amt">
+            <b>{money(e.amount, cur)}</b>
+            {!e.personal && me && (owed > 0.009
+              ? <small className="expense-balance owe">You owe {money(owed, cur)}</small>
+              : lent > 0.009 && <small className="expense-balance lent">You lent {money(lent, cur)}</small>)}
+          </div>
+        </button>
+        {(pendingRequests.length > 0 || unavailableDebts.length > 0 || (onSettle && settleDebts.length > 0)) && (
+          <div className="expense-card-actions">
+            {pendingRequests.map((payment) => <div key={payment.id} className="expense-pending-status">
+              <span>Awaiting {byId[payment.to]?.name || 'recipient'}'s confirmation · {money(payment.amount, cur)}</span>
+              {demo && <span>Demo members cannot confirm requests.</span>}
+              {onWithdraw && payment.payerUid === me?.uid && <button type="button" className="link" onClick={() => onWithdraw(payment)}>Withdraw request</button>}
+            </div>)}
+            {unavailableDebts.map((debt) => <UnavailableRecipient key={debt.to} member={byId[debt.to]} demo={demo} onInvite={onInvite} />)}
+            {onSettle && settleDebts.map((debt) => <button key={`${debt.from}-${debt.to}`} type="button" className="expense-settle-action"
+              onClick={() => onSettle(e, debt)}>
+              Settle with {byId[debt.to].name} · {money(debt.amount, cur)}
+            </button>)}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
 
 /* ---------------------------------- Balances ---------------------------------- */
-function Balances({ trip, expenses, bal, debts, byId, me, user, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly }) {
+function Balances({ trip, expenses, bal, debts, byId, me, user, demo, payments, paymentsLoaded, paymentError, expenseError, toast, readOnly, onInvite, onWithdraw }) {
   const cur = trip.currency;
   const max = Math.max(...Object.values(bal.net).map(Math.abs), 1);
   const [draft, setDraft] = useState(null);
@@ -493,6 +564,8 @@ function Balances({ trip, expenses, bal, debts, byId, me, user, payments, paymen
               </div>
               {!readOnly && paymentsLoaded && !paymentError && !expenseError && d.from === me?.id && byId[d.to]?.uid && trip.memberUids.includes(byId[d.to].uid)
                 && <button className="btn ghost" onClick={() => { setDraft(d); setAmount(d.amount.toFixed(2)); }}>Record payment</button>}
+              {d.from === me?.id && byId[d.to] && (!byId[d.to].uid || !trip.memberUids.includes(byId[d.to].uid))
+                && <UnavailableRecipient member={byId[d.to]} demo={demo} onInvite={onInvite} />}
             </div>
           );
         })}
@@ -525,6 +598,10 @@ function Balances({ trip, expenses, bal, debts, byId, me, user, payments, paymen
                   finally { setBusy(false); }
                 }}>{confirmed ? 'Confirm received' : 'Reject'}</button>)}
               </div>}
+              {payment.status === 'pending' && payment.payerUid === user.uid && onWithdraw && <>
+                {demo && <small className="muted">Demo members cannot confirm requests.</small>}
+                <button type="button" className="btn ghost" onClick={() => onWithdraw(payment)}>Withdraw request</button>
+              </>}
               {payment.kind === 'expense_settlement' && payment.status === 'confirmed'
                 && (payment.payerUid === user.uid || payment.recipientUid === user.uid) && !readOnly
                 && (reverseDraft === payment.id
@@ -839,7 +916,7 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
         {!demo && !trip.shortCode && !canManage && <small className="muted">Ask an owner or admin to generate a code.</small>}
         <div className="row gap">
           <button className="btn primary block" onClick={share}><Share2 size={18} /> Share invite</button>
-          <button className="btn ghost" onClick={async () => {
+          <button className="btn ghost" aria-label="Copy invite link" onClick={async () => {
             try {
               const invitedTrip = await ensureInvite(trip);
               await navigator.clipboard.writeText(`${location.origin}/join/${invitedTrip.joinCode}`);
@@ -893,7 +970,7 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
         ))}
         {canManage && <form className="row gap" onSubmit={addMember}>
           <input className="input" placeholder="Add someone by name" value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={40} />
-          <button className="btn ghost"><UserPlus size={18} /></button>
+          <button className="btn ghost" aria-label="Add traveller"><UserPlus size={18} /></button>
         </form>}
       </div>
 

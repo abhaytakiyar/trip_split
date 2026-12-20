@@ -24,8 +24,8 @@ test('includes v1.3 as the latest release', () => {
   assert.equal(release('1.3.0')?.version, '1.3.0');
 });
 
-test('includes v1.5 as the latest release', () => {
-  assert.equal(RELEASE_NOTES[0].version, '1.5.0');
+test('includes v1.6 as the latest release', () => {
+  assert.equal(RELEASE_NOTES[0].version, '1.6.0');
 });
 
 test('does not announce a newer or unavailable release when running an older build', () => {

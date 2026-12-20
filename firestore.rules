@@ -2,6 +2,12 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    function validTripLocation(data) {
+      return (!data.keys().hasAny(['lat']) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!data.keys().hasAny(['lng']) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && (!data.keys().hasAny(['placeName']) || (data.placeName is string && data.placeName.size() <= 100))
+        && (!data.keys().hasAny(['tag']) || data.tag in ['', 'Hills', 'Beaches', 'Heritage', 'Food', 'Adventure', 'International']);
+    }
     function tripDoc(tripId) { return get(/databases/$(database)/documents/trips/$(tripId)); }
     function active(data) { return data.get('deleted', false) == false; }
     function transferActive(data) {
@@ -291,6 +297,7 @@ service cloud.firestore {
       allow list: if signedIn() && request.auth.uid in resource.data.memberUids;
       allow create: if signedIn()
         && request.resource.data.createdBy == request.auth.uid
+        && validTripLocation(request.resource.data)
         && request.resource.data.members is list
         && request.resource.data.members.size() <= 10
         && validInitialMembers(request.resource.data.members)
@@ -317,10 +324,12 @@ service cloud.firestore {
         || (!transferActive(resource.data) && (
         (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'endDateAuto', 'budget', 'members', 'guestRemovalIndex'
+            'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'endDateAuto', 'budget', 'members', 'guestRemovalIndex',
+            'lat', 'lng', 'placeName', 'tag'
           ])
           && (owner(resource.data) || admin(resource.data))
           && (request.resource.data.members == resource.data.members || validGuestChanges(resource.data.members, request.resource.data.members))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lat', 'lng', 'placeName', 'tag']) || validTripLocation(request.resource.data))
         )
         ||
         (
@@ -515,6 +524,10 @@ service cloud.firestore {
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedAt', 'reviewedBy'])
             && request.resource.data.status in ['confirmed', 'rejected']
             && request.resource.data.reviewedAt == request.time && request.resource.data.reviewedBy == request.auth.uid)
+          || (resource.data.status == 'pending' && resource.data.payerUid == request.auth.uid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'withdrawnAt', 'withdrawnBy'])
+            && request.resource.data.status == 'withdrawn'
+            && request.resource.data.withdrawnAt == request.time && request.resource.data.withdrawnBy == request.auth.uid)
           || (resource.data.status == 'confirmed'
             && (owner(tripDoc(tripId).data) || admin(tripDoc(tripId).data)
               || resource.data.payerUid == request.auth.uid || resource.data.recipientUid == request.auth.uid)

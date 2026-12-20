@@ -1,7 +1,8 @@
 // Local-only storage used when Firebase isn't configured, so the app can be tried instantly.
 import { meAsMember, uid8 } from './firestoreDb';
 import { DEMO_UID, initialDemoProfile, updateDemoProfile } from './demoProfile';
-import { canManageTrip, checkMemberLimit, tripRole } from './permissions';
+import { canManageTrip, checkMemberLimit, tripIsReadOnly, tripRole } from './permissions';
+import { validateLocation } from '../explore/geo';
 import { autoEndDateUpdate, splitwiseDateUpdates } from './tripDates';
 import { amountInCents } from './payments';
 import { expenseSettlementProgress } from './balances';
@@ -236,6 +237,19 @@ export async function reviewPayment(tripId, paymentId, uid, confirmed) {
   commit();
 }
 
+export async function withdrawPayment(tripId, paymentId, uid) {
+  const payment = state.payments?.[tripId]?.[paymentId];
+  const trip = state.trips[tripId];
+  if (!payment || payment.status !== 'pending' || uid !== DEMO_UID || payment.payerUid !== uid
+    || !trip || trip.deleted || !trip.memberUids.includes(uid)) {
+    throw new Error('Only the active payer can withdraw a pending payment request.');
+  }
+  payment.status = 'withdrawn';
+  payment.withdrawnBy = uid;
+  payment.withdrawnAt = Date.now();
+  commit();
+}
+
 export async function reversePayment(tripId, paymentId, uid, reason = '') {
   const payment = state.payments?.[tripId]?.[paymentId];
   const trip = state.trips[tripId];
@@ -265,6 +279,10 @@ export async function updateTrip(tripId, data) {
   const trip = state.trips[tripId];
   if (!trip || trip.deleted || !trip.memberUids?.includes(DEMO_UID)) throw new Error('You are not a member of this trip');
   if (data.deleted) throw new Error('Only the owner can delete this trip');
+  if (['lat', 'lng', 'placeName', 'tag'].some((key) => key in data)) {
+    if (tripIsReadOnly(trip) || !canManageTrip(tripRole(trip, DEMO_UID))) throw new Error('Only an owner or admin can edit trip locations.');
+    validateLocation(data);
+  }
   tripChangeTypes(trip, data).forEach((type) => addActivity(tripId, type));
   state.trips[tripId] = { ...trip, ...data };
   commit();
