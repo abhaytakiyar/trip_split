@@ -727,7 +727,7 @@ input[type='date']::-webkit-calendar-picker-indicator { filter: invert(1); }
 .fab { pointer-events: auto; }
 .debt-actions { display: flex; gap: 10px; }
 .debt-actions .btn { padding: 12px; }
-.version-tag { width: var(--touch-target); min-width: var(--touch-target); height: var(--touch-target) !important; padding: 0 5px; color: var(--muted); font-size: 0.75rem; font-weight: 600; opacity: 0.84; }
+.version-tag { width: var(--touch-target); min-width: var(--touch-target); height: var(--touch-target) !important; padding: 0 5px; color: var(--green); border: 1px solid var(--green); background: var(--success-soft); font-size: 0.75rem; font-weight: 700; opacity: 1; }
 .release-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
 .release-entry { border-radius: 14px; background: var(--card); border: 1px solid var(--card-b); }
 .release-heading { display: flex; align-items: center; gap: 8px; padding: 14px; cursor: pointer; list-style: none; }

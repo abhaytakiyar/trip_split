@@ -31,7 +31,6 @@ export function splitwiseDateUpdates(trip, range, uid) {
   const updates = {};
   if (range.startDate !== trip.startDate) updates.startDate = range.startDate;
   if (range.endDate !== trip.endDate) updates.endDate = range.endDate;
-  updates.endDateAuto = false;
   if (Object.keys(updates).length && !canManageTrip(role)) {
     throw new Error('Only trip owners and admins can change trip dates to match the Splitwise file.');
   }

@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { inviteCodeFromQrPayload, shareTripInvite } from './shareTrip.js';
+import { cameraQrErrorMessage, inviteCodeFromQrPayload, shareTripInvite } from './shareTrip.js';
 
 function setup(t, navigator) {
   const previousNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
@@ -55,4 +55,11 @@ test('accepts only valid TripSplit invitation URLs from QR payloads', () => {
   assert.equal(inviteCodeFromQrPayload('https://tripsplit.app/trip/0123456789ABCDEF0123456789ABCDEF'), null);
   assert.equal(inviteCodeFromQrPayload('https://evil.example/anything'), null);
   assert.equal(inviteCodeFromQrPayload('not a link'), null);
+});
+
+test('turns browser camera errors into actionable messages', () => {
+  assert.match(cameraQrErrorMessage({ name: 'NotAllowedError' }), /permission was denied/i);
+  assert.match(cameraQrErrorMessage({ name: 'NotFoundError' }), /No camera was found/i);
+  assert.match(cameraQrErrorMessage({ name: 'NotReadableError' }), /camera is busy/i);
+  assert.match(cameraQrErrorMessage({ name: 'SecurityError', message: 'Not allowed on insecure origin' }), /HTTPS or localhost/i);
 });

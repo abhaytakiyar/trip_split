@@ -380,6 +380,7 @@ export async function addExpensesBulk(tripId, list, guests = [], options = {}) {
   const isSplitwise = Object.prototype.hasOwnProperty.call(options, 'splitwiseDateRange');
   if (isSplitwise && list.length > 450) throw new Error('Import at most 450 Splitwise expenses');
   const dateUpdates = isSplitwise ? splitwiseDateUpdates(trip, options.splitwiseDateRange, DEMO_UID) : {};
+  if (isSplitwise && (dateUpdates.startDate || dateUpdates.endDate)) dateUpdates.endDateAuto = false;
   if (guests.length && (!trip || !canManageTrip(tripRole(trip, DEMO_UID)))) throw new Error('Only trip owners and admins can add guests');
   if (guests.length && (!list.length || list.length > 450)) throw new Error('Import between 1 and 450 expenses with guests');
   const expenses = { ...(state.expenses[tripId] || {}) };

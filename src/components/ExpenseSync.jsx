@@ -7,6 +7,8 @@ import { Sheet, useToast } from './ui';
 
 const ExpenseSyncContext = createContext([]);
 export const useExpenseDrafts = () => useContext(ExpenseSyncContext);
+const ExpenseSyncStateContext = createContext({ status: 'idle', retry: () => {} });
+export const useExpenseSyncState = () => useContext(ExpenseSyncStateContext);
 
 function isTransient(error) {
   return ['unavailable', 'deadline-exceeded', 'cancelled', 'aborted', 'resource-exhausted'].includes(error?.code);
@@ -23,6 +25,8 @@ export default function ExpenseSync({ children }) {
   const [retrying, setRetrying] = useState(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [syncStatus, setSyncStatus] = useState({ kind: 'idle', text: '' });
+  const retrySync = () => window.dispatchEvent(new Event('tripsplit-expense-sync-now'));
 
   useEffect(() => {
     if (!uid) { setDraftState({ uid: null, operations: [] }); setError(''); setRetrying(false); return undefined; }
@@ -32,6 +36,7 @@ export default function ExpenseSync({ children }) {
     let timer;
     setError('');
     setRetrying(false);
+    setSyncStatus({ kind: 'idle', text: '' });
     const refresh = async () => {
       const version = ++refreshVersion;
       try {
@@ -48,6 +53,7 @@ export default function ExpenseSync({ children }) {
         return;
       }
       running = true;
+      setSyncStatus({ kind: 'syncing', text: 'Syncing expense drafts…' });
       try {
         await navigator.locks.request(`tripsplit-expense-sync-${uid}`, { ifAvailable: true }, async (lock) => {
           if (!lock || !active) return;
@@ -79,6 +85,7 @@ export default function ExpenseSync({ children }) {
         if (active) setError(`Expense sync could not run: ${e.message}`);
       } finally {
         running = false;
+        if (active) setSyncStatus({ kind: 'idle', text: '' });
         if (active) await refresh();
       }
     };
@@ -88,9 +95,11 @@ export default function ExpenseSync({ children }) {
       timer = setTimeout(flush, 300);
     };
     const connectivity = () => { setOnline(navigator.onLine); changed(); };
+    const retryNow = () => changed();
     const unsubscribe = subscribeExpenseDrafts(changed);
     window.addEventListener('online', connectivity);
     window.addEventListener('offline', connectivity);
+    window.addEventListener('tripsplit-expense-sync-now', retryNow);
     const interval = setInterval(changed, 15000);
     changed();
     return () => {
@@ -100,6 +109,7 @@ export default function ExpenseSync({ children }) {
       unsubscribe();
       window.removeEventListener('online', connectivity);
       window.removeEventListener('offline', connectivity);
+      window.removeEventListener('tripsplit-expense-sync-now', retryNow);
     };
   }, [uid]);
 
@@ -124,10 +134,11 @@ export default function ExpenseSync({ children }) {
   const problems = operations.filter((op) => op.status !== 'pending');
   const syncError = error || (retrying ? 'Expense sync is temporarily unavailable. Drafts remain on this device and will retry automatically.' : '');
   return (
-    <ExpenseSyncContext.Provider value={operations}>
+    <ExpenseSyncStateContext.Provider value={{ ...syncStatus, retry: retrySync }}>
+      <ExpenseSyncContext.Provider value={operations}>
       {uid && <>
         {showExpenseSyncBanner(online, operations, syncError) && <button type="button" className={`sync-banner ${problems.length || syncError ? 'sync-warning' : ''}`} onClick={() => setOpen(true)}>
-          {!online ? 'Offline · ' : ''}{syncError ? 'Expense sync needs attention' : operations.length
+          {!online ? 'Offline · ' : ''}{syncError ? 'Expense sync needs attention' : syncStatus.kind === 'syncing' ? 'Syncing expense drafts…' : operations.length
             ? `Expense sync · ${operations.length} saved locally${problems.length ? ` · ${problems.length} need review` : ''}`
             : 'Expense drafts · none'}
         </button>}
@@ -136,6 +147,8 @@ export default function ExpenseSync({ children }) {
             <p className="muted small">Expense drafts stay on this device until saved to Firebase. Keep the app open when back online to sync. Clearing browser data can delete unsynced drafts. Trip settings and membership changes require a connection.</p>
             {!online && <p className="error">Offline: expense drafts will sync when a connection is available.</p>}
             {syncError && <p className="error">{syncError}</p>}
+            {syncStatus.kind === 'syncing' && <p className="muted small">Syncing expense drafts…</p>}
+            {online && operations.length > 0 && <button type="button" className="btn ghost" disabled={busy} onClick={retrySync}>Retry sync now</button>}
             {!operations.length && <p>No expense drafts are waiting on this device.</p>}
             {operations.map((draft) => (
               <div className="card glass stack" key={draft.sequence}>
@@ -161,6 +174,7 @@ export default function ExpenseSync({ children }) {
         </Sheet>
       </>}
       {children}
-    </ExpenseSyncContext.Provider>
+      </ExpenseSyncContext.Provider>
+    </ExpenseSyncStateContext.Provider>
   );
 }

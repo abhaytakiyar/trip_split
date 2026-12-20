@@ -24,7 +24,8 @@ export function sameExpense(first, second) {
 }
 
 export function showExpenseSyncBanner(online, operations, error) {
-  return !online || Boolean(error) || operations.some((op) => op.status !== 'pending');
+  return !online || Boolean(error) || operations.some((op) => op.status !== 'pending')
+    || operations.some((op) => op.status === 'pending');
 }
 
 export function overlayExpenseDrafts(expenses, operations, tripId) {

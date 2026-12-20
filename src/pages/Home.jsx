@@ -2,12 +2,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell, Users, Check, Camera } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchJoinRequests, watchTripActivity } from '../lib/db';
+import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchTripActivity } from '../lib/db';
 import { tripBg, prettyDate, daysBetween, todayISO, haptic, money, TRIP_CARD_HEIGHT } from '../lib/format';
 import { canManageTrip, tripIsReadOnly, tripRole } from '../lib/permissions';
 import { balanceNoticeKey, loadViewedBalances, saveViewedBalance, tripAttention } from '../lib/tripAttention';
 import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus, unreadActivity } from '../lib/tripActivity';
-import { inviteCodeFromQrPayload, shareTripInvite } from '../lib/shareTrip';
+import { cameraQrErrorMessage, inviteCodeFromQrPayload, shareTripInvite } from '../lib/shareTrip';
 import { ActionConfirmation, Sheet, Empty, useToast, Avatar, ThemeToggle, VersionTag, AppFooter } from '../components/ui';
 import { useExpenseDrafts } from '../components/ExpenseSync';
 import TripForm from '../components/TripForm';
@@ -51,14 +51,12 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   const drafts = useExpenseDrafts();
   const [expenses, setExpenses] = useState({ items: null, error: '' });
   const [payments, setPayments] = useState({ items: null, error: '' });
-  const [requests, setRequests] = useState({ items: null, error: '' });
   const [activity, setActivity] = useState({ items: null, error: '' });
   const timer = useRef(null);
   const press = useRef(null);
   const suppressClick = useRef(false);
   const actionButton = useRef(null);
   const status = tripStatus(trip);
-  const canReviewRequests = !demo && !tripIsReadOnly(trip) && canManageTrip(tripRole(trip, user.uid));
 
   useEffect(() => {
     setExpenses({ items: null, error: '' });
@@ -74,21 +72,12 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
       (error) => setActivity({ items: null, error: error.message || String(error) }));
     return () => { stopExpenses(); stopPayments(); stopActivity(); };
   }, [trip.id]);
-  useEffect(() => {
-    setRequests({ items: null, error: '' });
-    if (!canReviewRequests) return undefined;
-    return watchJoinRequests(trip.id,
-      (items) => setRequests({ items, error: '' }),
-      (error) => setRequests({ items: null, error: error.message || String(error) }));
-  }, [trip.id, canReviewRequests]);
-
   const attention = tripAttention({
     trip, uid: user.uid, expenses: expenses.items, payments: payments.items,
-    requests: canReviewRequests ? requests.items : null, drafts
+    requests: null, drafts
   });
   const balanceKey = balanceNoticeKey(trip.currency, attention.net);
   const badges = [
-    attention.requests > 0 && `${attention.requests} join ${attention.requests === 1 ? 'request' : 'requests'}`,
     attention.payments > 0 && `${attention.payments} ${attention.payments === 1 ? 'payment' : 'payments'} to confirm`,
     attention.sync > 0 && `${attention.sync} ${attention.sync === 1 ? 'change' : 'changes'} to sync`,
     attention.syncReview > 0 && `${attention.syncReview} sync ${attention.syncReview === 1 ? 'issue' : 'issues'}`,
@@ -103,15 +92,14 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   const errors = [
     expenses.error && { label: 'Expenses unavailable', detail: expenses.error },
     payments.error && { label: 'Payments unavailable', detail: payments.error },
-    canReviewRequests && requests.error && { label: 'Join requests unavailable', detail: requests.error },
     activity.error && { label: 'Activity unavailable', detail: activity.error }
   ].filter(Boolean);
   const loading = (!expenses.items && !expenses.error) || (!payments.items && !payments.error)
-    || (canReviewRequests && !requests.items && !requests.error) || (!activity.items && !activity.error);
+    || (!activity.items && !activity.error);
 
   useEffect(() => {
     onSummary(trip.id, { badges, errors, loading, activity: activity.items || [], activityReady: !!activity.items && !activity.error });
-  }, [trip, expenses, payments, requests, activity, drafts, canReviewRequests, onSummary, viewedBalances]);
+  }, [trip, expenses, payments, activity, drafts, onSummary, viewedBalances]);
 
   const cancelPress = () => {
     clearTimeout(timer.current);
@@ -212,6 +200,11 @@ export default function Home() {
   const bellTrigger = useRef(null);
   const signOutTrigger = useRef(null);
   const openingTouch = useRef(false);
+  const restartQrScanner = () => {
+    setQrError('');
+    setQrScanning(false);
+    window.setTimeout(() => setQrScanning(true), 0);
+  };
 
   const onSummary = useCallback((id, summary) => setSummaries((current) => ({ ...current, [id]: summary })), []);
   useEffect(() => {
@@ -221,6 +214,23 @@ export default function Home() {
     let scanner;
     const start = async () => {
       try {
+        if (!window.isSecureContext) {
+          throw new Error('Camera scanning requires HTTPS or localhost. Open TripSplit at a secure address, or enter the invite code manually.');
+        }
+        if (!navigator.mediaDevices?.getUserMedia) {
+          throw new Error('Camera scanning is not available in this browser. Enter the invite code manually or open TripSplit in a supported browser.');
+        }
+        let permission;
+        if (navigator.permissions?.query) {
+          try {
+            permission = await navigator.permissions.query({ name: 'camera' });
+            if (permission.state === 'denied') {
+              throw new Error('Camera permission is blocked. Allow camera access in the browser/site settings, then retry.');
+            }
+          } catch (permissionError) {
+            if (permissionError?.name === 'NotAllowedError' || permissionError?.message?.includes('blocked')) throw permissionError;
+          }
+        }
         const { Html5Qrcode } = await import('html5-qrcode');
         if (!active) return;
         scanner = new Html5Qrcode('join-qr-reader');
@@ -247,7 +257,7 @@ export default function Home() {
         }
       } catch (error) {
         if (active) {
-          setQrError(error.message || 'Could not start the camera. Check camera permission and try again.');
+          setQrError(cameraQrErrorMessage(error));
           setQrScanning(false);
         }
       }
@@ -500,7 +510,12 @@ export default function Home() {
           <Camera size={18} /> {qrScanning ? 'Starting camera…' : 'Scan invitation QR'}
         </button>
         {qrScanning && <div id="join-qr-reader" className="join-qr-reader" aria-label="Camera QR scanner" />}
-        {qrError && <p className="error" role="alert">{qrError}</p>}
+        {qrError && (
+          <div className="stack">
+            <p className="error" role="alert">{qrError}</p>
+            <button type="button" className="btn ghost block" onClick={restartQrScanner}>Retry camera permission</button>
+          </div>
+        )}
       </Sheet>
 
       <Sheet open={sheet === 'tripActions' && Boolean(selectedTrip)} onClose={closeActions} title={selectedTrip?.name || 'Trip actions'} autoFocusClose>
@@ -514,7 +529,7 @@ export default function Home() {
 
       <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canManage} onClose={closeActions} title="Edit trip ✏️">
         {selectedTrip && canManage && <TripForm
-          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '' }}
+          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => {
             if (!canManageTrip(tripRole(selectedTrip, user.uid))) return toast('Your trip permissions have changed', 'err');
             setBusyAction(true);

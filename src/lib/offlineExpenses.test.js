@@ -4,7 +4,7 @@ import { expenseSnapshot, sameExpense, overlayExpenseDrafts, showExpenseSyncBann
 
 test('shows the sync banner offline or when online sync needs attention', () => {
   assert.equal(showExpenseSyncBanner(true, [], ''), false);
-  assert.equal(showExpenseSyncBanner(true, [{ status: 'pending' }], ''), false);
+  assert.equal(showExpenseSyncBanner(true, [{ status: 'pending' }], ''), true);
   assert.equal(showExpenseSyncBanner(false, [], ''), true);
   assert.equal(showExpenseSyncBanner(true, [{ status: 'failed' }], ''), true);
   assert.equal(showExpenseSyncBanner(true, [{ status: 'conflict' }], ''), true);

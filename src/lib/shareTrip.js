@@ -18,3 +18,21 @@ export function inviteCodeFromQrPayload(value) {
   const code = match[1].toUpperCase();
   return /^[A-F0-9]{32}$/.test(code) || /^[A-Z0-9]{6}$/.test(code) ? code : null;
 }
+
+export function cameraQrErrorMessage(error) {
+  const name = error?.name || '';
+  const message = error?.message || '';
+  if (name === 'NotAllowedError' || /permission|denied|blocked/i.test(message)) {
+    return 'Camera permission was denied or blocked. Allow camera access for this site in browser settings, then retry.';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return 'No camera was found on this device. Enter the invite code manually.';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return 'The camera is busy or unavailable. Close other apps using it, then retry.';
+  }
+  if (name === 'SecurityError' || /secure context|https/i.test(message)) {
+    return 'Camera access is blocked by browser security settings. Use HTTPS or localhost and retry.';
+  }
+  return message || 'Could not start the camera.';
+}

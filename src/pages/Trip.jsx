@@ -6,7 +6,7 @@ import {
   Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound, Check
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
-import { watchTrip, watchExpenses, watchPayments, recordPayment, recordExpenseSettlement, reviewPayment, reversePayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, watchJoinRequests, reviewJoinRequest, uid8 } from '../lib/db';
+import { watchTrip, watchExpenses, watchPayments, recordPayment, recordExpenseSettlement, reviewPayment, reversePayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, uid8 } from '../lib/db';
 import { computeBalances, expenseSettlementProgress, simplifyDebts, shareOf, trackedExpenseTotal } from '../lib/balances';
 import { confirmedSettlements, paymentsOf } from '../lib/payments';
 import { tripRole, tripIsReadOnly, canManageTrip, canEditExpense, canDeleteExpense, checkMemberLimit } from '../lib/permissions';
@@ -46,7 +46,9 @@ export default function Trip() {
   const toast = useToast();
   const [storedTrip, setTrip] = useState(undefined);
   const [serverExpenses, setExpenses] = useState([]);
+  const [expensesLoaded, setExpensesLoaded] = useState(false);
   const [expenseError, setExpenseError] = useState('');
+  const [expenseRetryNonce, setExpenseRetryNonce] = useState(0);
   const [payments, setPayments] = useState([]);
   const [paymentsLoaded, setPaymentsLoaded] = useState(false);
   const [paymentError, setPaymentError] = useState('');
@@ -76,10 +78,11 @@ export default function Trip() {
   useEffect(() => watchTrip(id, setTrip, () => setTrip(null)), [id]);
   const isMember = !trip?.deleted && trip?.memberUids?.includes(user.uid);
   useEffect(() => {
-    setExpenses([]); setExpenseError('');
+    setExpenses([]); setExpensesLoaded(false); setExpenseError('');
     if (!isMember) return undefined;
-    return watchExpenses(id, (items) => { setExpenses(items); setExpenseError(''); }, (error) => setExpenseError(error.message));
-  }, [id, isMember]);
+    return watchExpenses(id, (items) => { setExpenses(items); setExpensesLoaded(true); setExpenseError(''); },
+      (error) => { setExpensesLoaded(true); setExpenseError(error.message); });
+  }, [id, isMember, expenseRetryNonce]);
   useEffect(() => {
     setPayments([]); setPaymentError(''); setPaymentsLoaded(false);
     if (!isMember) return undefined;
@@ -218,7 +221,9 @@ export default function Trip() {
 
       {readOnly ? <p className="error">This trip has more than 10 participants and is read-only until it is reviewed.</p>
         : !role && <p className="error">This trip needs an ownership review before changes can be made.</p>}
-      {expenseError && <p className="error">Expenses could not be loaded: {expenseError} Balances may be incomplete.</p>}
+      {expenseError && <p className="error" role="alert">Expenses could not be loaded: {expenseError} Balances may be incomplete.
+        <button type="button" className="link" onClick={() => setExpenseRetryNonce((value) => value + 1)}>Retry</button>
+      </p>}
       {role && <div className="action-bar">
         <button className="action-add" onClick={() => open('expense')}><Plus size={22} /><span>Add Expense</span></button>
         <button className="action-import" onClick={() => open('import')}><FileUp size={20} /><span>Import</span></button>
@@ -234,7 +239,7 @@ export default function Trip() {
 
       <div className="tab-body" key={tab}>
         {tab === 'feed' && <Feed {...{
-          trip, expenses, payments, byId, me, role,
+          trip, expenses, payments, byId, me, role, expensesLoaded,
           canSettle: paymentsLoaded && !paymentError && !expenseError && !readOnly,
           onSettle: (expense, debt) => setExpenseSettlement({ expense, debt: { ...debt, idempotencyKey: makeSettlementId() } }),
           onOpen: (e) => open('expense', { expense: e }), onAdd: () => open('expense'), onImport: () => open('import')
@@ -266,7 +271,7 @@ export default function Trip() {
       />
       <ImportSheet open={sheet === 'import'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expenses={expenses} />
       <Sheet open={sheet === 'editTrip'} onClose={() => setSheet(null)} title="Edit trip ✏️">
-        <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDate, endDateAuto: trip.endDateAuto, budget: trip.budget || '' }}
+        <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDateAuto ? '' : trip.endDate, endDateAuto: trip.endDateAuto, budget: trip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => { await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅'); }} />
       </Sheet>
       <Sheet open={sheet === 'tripSettings'} onClose={closeSettings}
@@ -290,7 +295,7 @@ export default function Trip() {
 }
 
 /* ---------------------------------- Timeline ---------------------------------- */
-function Feed({ trip, expenses, payments = [], byId, me, role, canSettle, onSettle, onOpen, onAdd, onImport }) {
+function Feed({ trip, expenses, payments = [], byId, me, role, expensesLoaded = true, canSettle, onSettle, onOpen, onAdd, onImport }) {
   const [q, setQ] = useState('');
   const tripEndDate = effectiveEndDate(trip);
   const [filter, setFilter] = useState('all');
@@ -305,6 +310,11 @@ function Feed({ trip, expenses, payments = [], byId, me, role, canSettle, onSett
     if (CATEGORIES[filter] && e.category !== filter) return false;
     return !q || `${e.title} ${e.note} ${payerNames(e, byId)}`.toLowerCase().includes(q.toLowerCase());
   });
+  if (!expensesLoaded) return (
+    <div className="skeleton-list" role="status" aria-label="Loading expenses">
+      <div /><div />
+    </div>
+  );
   const groups = list.reduce((acc, e) => { (acc[e.date] ||= []).push(e); return acc; }, {});
   const created = (e) => e.createdAt?.seconds ?? (typeof e.createdAt === 'number' ? e.createdAt / 1000 : 0);
   Object.values(groups).forEach((items) => items.sort((a, b) => (b.time || '').localeCompare(a.time || '') || created(b) - created(a)));
@@ -633,10 +643,6 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
   const [selectedMemberId, setSelectedMemberId] = useState(null);
   const [pendingMemberAction, setPendingMemberAction] = useState(null);
   const [editProfile, setEditProfile] = useState(false);
-  const [requests, setRequests] = useState([]);
-  const [requestError, setRequestError] = useState('');
-  const [requestGuest, setRequestGuest] = useState({});
-  const [busyRequest, setBusyRequest] = useState('');
   const [transferGuestId, setTransferGuestId] = useState(null);
   const [transferTargetId, setTransferTargetId] = useState('');
   const [confirmTransfer, setConfirmTransfer] = useState(false);
@@ -661,10 +667,6 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
   useEffect(() => {
     if (pendingMemberAction && !showMemberConfirmation) setPendingMemberAction(null);
   }, [pendingMemberAction, showMemberConfirmation]);
-  useEffect(() => {
-    if (demo || !canManageTrip(role) || readOnly) return undefined;
-    return watchJoinRequests(trip.id, setRequests, (error) => setRequestError(error.message));
-  }, [demo, role, readOnly, trip.id]);
   useEffect(() => {
     let active = true;
     if (!trip.joinCode) { setInviteQr(''); return () => { active = false; }; }
@@ -801,37 +803,6 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
             </div>
           </div>
         )}
-      </div>}
-
-      {!demo && canManage && !readOnly && <div className="card glass stack">
-        <div className="notification-heading">
-          <h3>Join requests</h3>
-          {requests.length > 0 && <span className="count-badge">{requests.length} pending</span>}
-        </div>
-        <small className="muted">Names can be impersonated. Verify the requester before approving.</small>
-        {requestError && <p className="error">{requestError}</p>}
-        {!requestError && requests.length === 0 && <small className="muted">No pending requests.</small>}
-        {requests.map((request) => <div key={request.uid} className="stack">
-          <b>{request.name}</b>
-          <small className="muted">Account ID: {request.uid}</small>
-          {request.claimName && <small className="muted">Requested guest: {request.claimName}</small>}
-          <label>Approve as
-            <select className="input" value={requestGuest[request.uid] || ''} onChange={(event) => setRequestGuest({ ...requestGuest, [request.uid]: event.target.value })}>
-              <option value="">New traveller</option>
-              {trip.members.filter((member) => !member.uid).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
-            </select>
-          </label>
-          <div className="row gap">
-            {[true, false].map((approve) => <button key={String(approve)} className={`btn ${approve ? 'primary' : 'ghost'}`} disabled={Boolean(busyRequest)} onClick={async () => {
-              setBusyRequest(request.uid);
-              try {
-                await reviewJoinRequest(trip.id, request.uid, approve, requestGuest[request.uid]);
-                toast(approve ? 'Request approved' : 'Request rejected');
-              } catch (error) { toast(error.message, 'err'); }
-              finally { setBusyRequest(''); }
-            }}>{approve ? 'Approve' : 'Reject'}</button>)}
-          </div>
-        </div>)}
       </div>}
 
       <div className="card glass stack travellers-card">

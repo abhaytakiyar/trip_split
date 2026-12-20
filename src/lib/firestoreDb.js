@@ -584,6 +584,7 @@ export async function addExpensesBulk(tripId, list, guests = [], options = {}) {
       checkMemberLimit(trip.members.length + guests.length);
       const uid = auth.currentUser?.uid;
       const updates = splitwiseDateUpdates(trip, options.splitwiseDateRange, uid);
+      if (Object.keys(updates).length) updates.endDateAuto = false;
       if (guests.length) {
         if (!canManageTrip(tripRole(trip, uid))) throw new Error('Only trip owners and admins can add guests');
         updates.members = arrayUnion(...guests);
