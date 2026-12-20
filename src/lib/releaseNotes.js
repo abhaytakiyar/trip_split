@@ -6,8 +6,7 @@ export const RELEASE_NOTES = [
       'Explore your trips on a private map with search, filters, trip previews and map styles.',
       'Owners and admins can add a place and tag to trips they manage.',
       'Withdraw pending payment requests and see clearer settlement guidance.',
-      'Improved mobile layouts, keyboard accessibility and trip actions.',
-      'Updated Firestore rules must be deployed to save trip locations.'
+      'Improved mobile layouts, keyboard accessibility and trip actions.'
     ]
   },
   {
@@ -17,7 +16,7 @@ export const RELEASE_NOTES = [
       'Personal and statement-imported expenses are included in Group spend and Insights.',
       'Unsynced expenses remain under their expense date and show a Pending sync label.',
       'Six-character invite codes and QR/private links now both allow direct joining.',
-      'Fixed the Trip timeline crash and refreshed the trip-card overlay clipping.',
+      'Fixed the trip timeline and improved the appearance of trip cards.',
       'Settlements now correctly update expense-specific and overall balances after confirmation.'
     ]
   },
@@ -28,24 +27,24 @@ export const RELEASE_NOTES = [
       'Grouped notifications into action-required, balance and recent-activity sections.',
       'Added Mark all read and compact grouped notification cards.',
       'Added crew search for larger trips and clearer Reassign, Remove and Manage actions.',
-      'Expanded the UI catalogue with Splitwise and expense Payer & Split screen captures.'
+      'Improved the Splitwise and expense entry screens.'
     ]
   },
   {
     version: '1.3.0',
     changes: [
       'Splitwise imports now match screenshot transactions to export rows and skip unmatched transactions clearly.',
-      'OCR title misreads can use a unique date, payer and amount fallback for manual review.',
+      'Transactions with misread names can be matched by date, payer and amount for manual review.',
       'Improved the Splitwise review screen with compact member controls and clearer duplicate and amount checks.',
       'Added a custom date and time picker with cleaner mobile dialogs.',
-      'Added Android haptic feedback for long press, selections and successful actions.'
+      'Added gentle vibration on Android for long presses, selections and successful actions.'
     ]
   },
   {
     version: '1.2.0',
     changes: [
       'See pending requests, payments, expense sync issues, flagged expenses and unsettled balances on the dashboard.',
-      'View recent trip activity in the in-app notification bell. Older activity may be missing; this is not a trusted audit log or push notification service.',
+      'View recent trip activity in the notification bell. Older activity may be missing, and notifications are only shown in the app.',
       'Enjoy refreshed trip cards, cover photo previews, trip layouts and typography.',
       'Active members can edit expenses; deletion remains limited to the creator, owner or an admin.',
       'Confirm before signing out, with a reminder when expense changes need syncing or review.'
@@ -54,13 +53,13 @@ export const RELEASE_NOTES = [
   {
     version: '1.1.0',
     changes: [
-      'Added owner, admin, and member controls. Access protection is not yet production-ready.',
+      'Added owner, admin, and member controls. Access protection is not yet ready for general use.',
       'Improved the crew screen and added trip settings, including owner-only trip deletion.',
       'Moved action confirmations into the app.',
       'Added a Feature Test Trip in local demo mode.',
       'Added support for importing SMS messages without dates by entering the transaction date.',
       'Added a release history accessible from the version button.',
-      'Added recipient-confirmed payment requests and Firebase profile editing.',
+      'Added recipient-confirmed payment requests and profile editing.',
       'Share suggestions and feedback from the release notes.',
       'Choose when to reload after an app update, then see what changed.'
     ]

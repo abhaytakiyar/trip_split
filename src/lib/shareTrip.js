@@ -32,7 +32,7 @@ export function cameraQrErrorMessage(error) {
     return 'The camera is busy or unavailable. Close other apps using it, then retry.';
   }
   if (name === 'SecurityError' || /secure context|https/i.test(message)) {
-    return 'Camera access is blocked by browser security settings. Use HTTPS or localhost and retry.';
+    return 'Camera access is blocked by browser security settings. Open TripSplit at a secure address, or enter the invite code manually.';
   }
   return message || 'Could not start the camera.';
 }

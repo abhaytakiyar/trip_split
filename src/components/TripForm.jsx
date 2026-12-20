@@ -112,10 +112,8 @@ export default function TripForm({ initial, withFriends, canEditLocation = false
         <DatePicker label="Ends (optional)" value={t.endDate} min={t.startDate} onChange={(value) => set('endDate', value)} error={endError} />
       </div>
       <div className="grid2">
-        <label className="field"><span>Currency</span>
-          <CustomSelect label="Currency" value={t.currency} onChange={(value) => set('currency', value)}
-            options={CURRENCIES.map((currency) => ({ value: currency, label: currency }))} />
-        </label>
+        <CustomSelect label="Currency" value={t.currency} onChange={(value) => set('currency', value)}
+          options={CURRENCIES.map((currency) => ({ value: currency, label: currency }))} />
         <label className="field"><span>Budget (optional)</span><input className="input" type="number" inputMode="decimal" min="0" value={t.budget} onChange={(e) => set('budget', e.target.value)} placeholder="0" /></label>
       </div>
       {canEditLocation && <LocationPicker location={t} onChange={(values) => setT((previous) => ({ ...previous, ...values }))} />}

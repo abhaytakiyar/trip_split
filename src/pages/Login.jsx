@@ -9,7 +9,12 @@ const ERRORS = {
   'auth/email-already-in-use': 'Account exists — sign in instead',
   'auth/weak-password': 'Password must be 6+ characters',
   'auth/invalid-email': 'That email looks off',
-  'auth/unauthorized-domain': 'Add this domain in Firebase Auth > Settings > Authorized domains'
+  'auth/unauthorized-domain': 'Sign-in is unavailable at this address. Please contact support.',
+  'auth/network-request-failed': 'Check your internet connection and try again.',
+  'auth/too-many-requests': 'Too many attempts. Please wait and try again.',
+  'auth/popup-blocked': 'Your browser blocked the sign-in window. Allow pop-ups and try again.',
+  'auth/popup-closed-by-user': 'The sign-in window was closed. Please try again.',
+  'auth/user-disabled': 'This account has been disabled. Please contact support.'
 };
 
 export default function Login() {
@@ -24,7 +29,10 @@ export default function Login() {
 
   const run = async (fn) => {
     setErr(''); setBusy(true);
-    try { await fn(); } catch (e) { setErr(ERRORS[e.code] || e.message); } finally { setBusy(false); }
+    try { await fn(); } catch (e) {
+      if (!ERRORS[e.code]) console.error('Sign-in failed:', e);
+      setErr(ERRORS[e.code] || 'Could not complete your request. Please try again.');
+    } finally { setBusy(false); }
   };
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
 

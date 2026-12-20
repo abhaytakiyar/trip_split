@@ -241,7 +241,7 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
 
   if (!data) return (
     <div className="stack">
-      <p className="muted small">Choose a Splitwise group export. Your file is read on this device. Firebase imports require an internet connection.</p>
+      <p className="muted small">Choose a Splitwise group export. Your file is read on this device. An internet connection is needed to save it to your account.</p>
       <label className="dropzone" aria-disabled={busy}>
         <FileUp size={34} />
         <strong>{busy ? 'Reading file…' : 'Choose Splitwise file'}</strong>

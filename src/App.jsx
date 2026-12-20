@@ -1,7 +1,7 @@
 import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Plane } from 'lucide-react';
-import { firebaseBackendEnabled, firebaseConfigured } from './firebase';
+import { firebaseBackendEnabled } from './firebase';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './components/ui';
 import Welcome from './components/Welcome';
@@ -29,10 +29,7 @@ function Guard({ children }) {
 }
 
 function DemoBanner() {
-  const message = firebaseConfigured
-    ? 'Local demo mode · data stays on this device · production uses Firebase'
-    : 'Demo mode · data stays on this device · add Firebase config to go live';
-  return <div className="demo-banner">{message}</div>;
+  return <div className="demo-banner">Demo mode · changes stay on this device</div>;
 }
 
 export default function App() {

@@ -237,7 +237,7 @@ export default function Home() {
     const start = async () => {
       try {
         if (!window.isSecureContext) {
-          throw new Error('Camera scanning requires HTTPS or localhost. Open TripSplit at a secure address, or enter the invite code manually.');
+          throw new Error('Camera scanning is unavailable at this address. Open TripSplit at a secure address, or enter the invite code manually.');
         }
         if (!navigator.mediaDevices?.getUserMedia) {
           throw new Error('Camera scanning is not available in this browser. Enter the invite code manually or open TripSplit in a supported browser.');

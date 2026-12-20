@@ -219,7 +219,7 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
         <div><b>{stats.inRange}</b><small>during trip</small></div>
         <div className="warn"><b>{stats.flagged}</b><small>look personal</small></div>
       </div>
-      {ocrSource && <p className="error">OCR can misread or miss transactions. Compare dates, amounts, descriptions and debit/credit types with the original document.</p>}
+      {ocrSource && <p className="error">Scanned documents can be misread or have missing transactions. Compare dates, amounts, descriptions and debit/credit types with the original document.</p>}
       {statementMetadata?.pages?.length > 0 && <p className="muted small">
         Source: {statementMetadata.type === 'mixed' ? 'digital + scanned pages' : statementMetadata.type}
         {statementMetadata.scannedPages > 0 ? ` · ${statementMetadata.scannedPages} scanned page(s)` : ''}
@@ -253,7 +253,7 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
             {(r.pageNumber || r.referenceNumber || r.confidence != null) && <p className="muted small">
               {r.pageNumber ? `Page ${r.pageNumber}` : 'Source'}
               {r.referenceNumber ? ` · Ref ${r.referenceNumber}` : ''}
-              {r.confidence != null ? ` · ${r.engine || 'OCR'} confidence ${Math.round(r.confidence * 100)}%` : ''}
+              {r.confidence != null ? ` · Reading confidence ${Math.round(r.confidence * 100)}%` : ''}
             </p>}
             <CustomSelect label="Transaction type" value={r.isDebit ? 'debit' : 'credit'}
               onChange={(value) => setRow(r.key, { isDebit: value === 'debit' })}

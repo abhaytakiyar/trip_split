@@ -1,6 +1,31 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { expenseSnapshot, sameExpense, overlayExpenseDrafts, showExpenseSyncBanner } from './offlineExpenses.js';
+import { describeExpenseVersions } from './expenseReview.js';
+
+test('describes both expense versions with names and financial details', () => {
+  const trip = { currency: 'USD', members: [{ id: 'a', uid: 'user-a', name: 'Alex' }, { id: 'b', name: 'Bo' }] };
+  const original = { type: 'expense', title: 'Lunch', amount: 25, paidBy: 'a', createdBy: 'user-a',
+    splitType: 'exact', splits: { a: 10, b: 15 }, payerAmounts: { a: 20, b: 5 }, note: 'Cafe' };
+  const [first, second] = describeExpenseVersions(original, { ...original, amount: 30, splits: { a: 12, b: 18 } }, trip).map(Object.fromEntries);
+  assert.equal(first['Paid by'], 'Alex');
+  assert.equal(first['Added by'], 'Alex');
+  assert.equal(first.Contributions, 'Alex: $20.00, Bo: $5.00');
+  assert.equal(first['Split between'], 'Alex: $10.00, Bo: $15.00');
+  assert.equal(second['Split between'], 'Alex: $12.00, Bo: $18.00');
+  assert.equal(second.Amount, '$30.00');
+});
+
+test('keeps unknown members distinct across versions without exposing identifiers', () => {
+  const [first, second] = describeExpenseVersions(
+    { paidBy: 'private-a', splitType: 'shares', splits: { 'private-a': 2, 'private-b': 1 }, amount: 8 },
+    { paidBy: 'private-b', splitType: 'shares', splits: { 'private-b': 2, 'private-a': 1 }, amount: 8 }
+  ).map(Object.fromEntries);
+  assert.equal(first['Split between'], 'Unknown member 1: 2 shares, Unknown member 2: 1 share');
+  assert.equal(second['Paid by'], 'Unknown member 2');
+  assert.equal(second.Amount, '8 (currency unavailable)');
+  assert.equal(describeExpenseVersions(null, null)[1], null);
+});
 
 test('shows the sync banner offline or when online sync needs attention', () => {
   assert.equal(showExpenseSyncBanner(true, [], ''), false);
