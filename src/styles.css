@@ -554,6 +554,33 @@ input[type='date']::-webkit-calendar-picker-indicator { filter: invert(1); }
 .top-row-details { display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .top-row > b { text-align: right; white-space: nowrap; }
 .rank { font-weight: 800; color: var(--pink); width: 26px; }
+.splurge-controls { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 4px; }
+.splurge-controls .field { min-width: 0; gap: 4px; }
+.splurge-controls .field > span { font-size: 0.72rem; color: var(--muted); }
+.splurge-controls .input { min-width: 0; padding: 9px 10px; border-radius: 10px; font-size: 0.78rem; }
+.filter-select { position: relative; }
+.filter-select-trigger { width: 100%; min-height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: left; font-weight: 600; background: var(--field); color: var(--text); }
+.filter-select-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-select-trigger svg { flex: 0 0 auto; transition: transform 0.15s; }
+.filter-select-trigger svg.open { transform: rotate(180deg); }
+.filter-select-menu { position: absolute; z-index: 30; left: 0; right: 0; top: calc(100% + 6px); min-width: 190px; max-height: 220px; overflow-y: auto; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--card-b); border-radius: 12px; background: var(--bg2); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.32); }
+.filter-select-menu button { min-height: 36px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--text); text-align: left; font-size: 0.78rem; }
+.filter-select-menu button:hover, .filter-select-menu button.selected { background: var(--accent-soft); }
+.filter-select-menu button svg { color: var(--green); flex: 0 0 auto; }
+.custom-select { position: relative; min-width: 0; }
+.custom-select-label { display: block; margin-bottom: 6px; font-size: 0.78rem; color: var(--muted); }
+.custom-select-trigger { width: 100%; min-height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; text-align: left; font-weight: 600; background: var(--field); color: var(--text); }
+.custom-select-trigger:disabled { cursor: not-allowed; opacity: 0.6; }
+.custom-select-trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.custom-select-trigger svg { flex: 0 0 auto; transition: transform 0.15s; }
+.custom-select-trigger svg.open { transform: rotate(180deg); }
+.custom-select-menu { position: absolute; z-index: 80; left: 0; right: 0; top: calc(100% + 6px); min-width: 190px; max-height: 260px; overflow-y: auto; display: grid; gap: 2px; padding: 6px; border: 1px solid var(--card-b); border-radius: 12px; background: var(--bg2); box-shadow: 0 14px 34px rgba(0, 0, 0, 0.32); }
+.custom-select-menu button { min-height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 8px; color: var(--text); text-align: left; font-size: 0.78rem; }
+.custom-select-menu button:hover, .custom-select-menu button.selected { background: var(--accent-soft); }
+.custom-select-menu button svg { color: var(--green); flex: 0 0 auto; }
+@media (max-width: 420px) {
+  .splurge-controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 
 /* crew */
 .invite { text-align: center; display: flex; flex-direction: column; gap: 10px; }

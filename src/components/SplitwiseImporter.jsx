@@ -8,7 +8,7 @@ import { buildSplitwiseExpense, NEW_GUEST, parseSplitwiseCSV, parseSplitwiseRows
 import { screenshotSuggestions } from '../lib/splitwiseScreenshots';
 import { createLocalOcrWorker } from '../lib/localOcr';
 import { splitwiseDateUpdates } from '../lib/tripDates';
-import { useToast } from './ui';
+import { CustomSelect, useToast } from './ui';
 
 const MAX_FILE_SIZE = 5 * 1024 * 1024;
 const expectedHeader = ['date', 'description', 'category', 'cost', 'currency'];
@@ -459,12 +459,10 @@ export default function SplitwiseImporter({ trip, uid, expenses, onClose, onImpo
                     </div>
                   ))}
                   <label className="field"><span>Category (original: {row.sourceCategory || 'not specified'})</span>
-                    <select className="input" disabled={busy} value={categories[row.key] || 'other'} onChange={(event) => {
-                      setCategories((current) => ({ ...current, [row.key]: event.target.value }));
+                    <CustomSelect disabled={busy} value={categories[row.key] || 'other'} onChange={(value) => {
+                      setCategories((current) => ({ ...current, [row.key]: value }));
                       setConfirmed((current) => ({ ...current, [row.key]: false }));
-                    }}>
-                      {Object.entries(CATEGORIES).map(([id, category]) => <option key={id} value={id}>{category.label}</option>)}
-                    </select>
+                    }} options={Object.entries(CATEGORIES).map(([id, category]) => ({ value: id, label: `${category.emoji} ${category.label}` }))} />
                   </label>
                   {possibleDuplicate(row) && <label className="splitwise-select"><input type="checkbox" disabled={busy} checked={Boolean(allowDuplicate[row.key])}
                     onChange={(event) => setAllowDuplicate((current) => ({ ...current, [row.key]: event.target.checked }))} /> Import despite the possible duplicate</label>}

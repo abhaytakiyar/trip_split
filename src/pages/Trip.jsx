@@ -1,28 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import QRCode from 'qrcode';
 import {
   ArrowLeft, ArrowUp, ArrowDown, Plus, FileUp, ListOrdered, Scale, PieChart, Users, Search, SlidersHorizontal, ChevronRight, Flag, Share2, Copy,
-  Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound, Check
+  Download, Pencil, UserPlus, X, LogOut, MoreHorizontal, Trash2, UserRound, Check, ChevronDown
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { watchTrip, watchExpenses, watchPayments, recordPayment, recordExpenseSettlement, reviewPayment, reversePayment, updateTrip, deleteTrip, ensureInvite, changeTripAccess, reassignGuestTransactions, uid8 } from '../lib/db';
-import { computeBalances, expenseSettlementProgress, simplifyDebts, shareOf, trackedExpenseTotal } from '../lib/balances';
+import { computeBalances, expenseSettlementProgress, filterAndSortSplurges, simplifyDebts, shareOf, trackedExpenseTotal } from '../lib/balances';
 import { confirmedSettlements, paymentsOf } from '../lib/payments';
 import { tripRole, tripIsReadOnly, canManageTrip, canEditTrip, canEditExpense, canDeleteExpense, checkMemberLimit } from '../lib/permissions';
 import { shareTripInvite } from '../lib/shareTrip';
 import { CATEGORIES } from '../lib/classifier';
 import { money, prettyDate, prettyTime, dayLabel, daysBetween, todayISO, downloadCSV, haptic, tripBg } from '../lib/format';
-import { ActionConfirmation, Avatar, Donut, Empty, Sheet, useToast, Confetti, AppFooter } from '../components/ui';
-import ExpenseSheet from '../components/ExpenseSheet';
-import ImportSheet from '../components/ImportSheet';
-import TripForm from '../components/TripForm';
-import ProfileSheet from '../components/ProfileSheet';
+import { ActionConfirmation, Avatar, CustomSelect, Donut, Empty, Sheet, useToast, Confetti, AppFooter } from '../components/ui';
 import CurrencyInput from '../components/CurrencyInput';
-import ExpenseSettlementSheet from '../components/ExpenseSettlementSheet';
 import { useExpenseDrafts } from '../components/ExpenseSync';
 import { overlayExpenseDrafts } from '../lib/offlineExpenses';
 import { effectiveEndDate } from '../lib/tripDates';
+
+const ExpenseSheet = lazy(() => import('../components/ExpenseSheet'));
+const ImportSheet = lazy(() => import('../components/ImportSheet'));
+const TripForm = lazy(() => import('../components/TripForm'));
+const ProfileSheet = lazy(() => import('../components/ProfileSheet'));
+const ExpenseSettlementSheet = lazy(() => import('../components/ExpenseSettlementSheet'));
+
+function SheetFallback() {
+  return <div className="sheet-loading" role="status" aria-label="Loading">Loading…</div>;
+}
 
 const TABS = [
   ['feed', 'Timeline', ListOrdered],
@@ -257,9 +262,12 @@ export default function Trip() {
         <button className="fab" onClick={() => { haptic(); setFab(!fab); }} aria-label="Add"><Plus size={28} /></button>
       </div>}
 
-      <ExpenseSheet open={sheet === 'expense'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expense={editing} preset={preset}
-        canDelete={Boolean(editing && canDeleteExpense(role, editing, user.uid))} />
-      <ExpenseSettlementSheet
+      <Suspense fallback={<SheetFallback />}>
+        <ExpenseSheet open={sheet === 'expense'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expense={editing} preset={preset}
+          canDelete={Boolean(editing && canDeleteExpense(role, editing, user.uid))} />
+      </Suspense>
+      <Suspense fallback={<SheetFallback />}>
+        <ExpenseSettlementSheet
         settlement={expenseSettlement}
         trip={trip}
         byId={byId}
@@ -269,14 +277,19 @@ export default function Trip() {
           setExpenseSettlement(null);
           toast('Payment sent for confirmation');
         }}
-      />
-      <ImportSheet open={sheet === 'import'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expenses={expenses} />
+        />
+      </Suspense>
+      <Suspense fallback={<SheetFallback />}>
+        <ImportSheet open={sheet === 'import'} onClose={closeSheet} trip={trip} me={me} uid={user.uid} expenses={expenses} />
+      </Suspense>
       <Sheet open={sheet === 'editTrip'} onClose={() => setSheet(null)} title="Edit trip ✏️">
-        <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDateAuto ? '' : trip.endDate, endDateAuto: trip.endDateAuto, budget: trip.budget || '' }}
-          submitLabel="Save changes" onSubmit={async (data) => {
-            if (!canEdit) return toast('Your trip permissions have changed', 'err');
-            await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅');
-          }} />
+        <Suspense fallback={<SheetFallback />}>
+          <TripForm initial={{ name: trip.name, emoji: trip.emoji, theme: trip.theme || 0, cover: trip.cover || '', currency: trip.currency, startDate: trip.startDate, endDate: trip.endDateAuto ? '' : trip.endDate, endDateAuto: trip.endDateAuto, budget: trip.budget || '' }}
+            submitLabel="Save changes" onSubmit={async (data) => {
+              if (!canEdit) return toast('Your trip permissions have changed', 'err');
+              await updateTrip(trip.id, data); setSheet(null); toast('Trip updated ✅');
+            }} />
+        </Suspense>
       </Sheet>
       <Sheet open={sheet === 'tripSettings'} onClose={closeSettings}
         title={pendingTripAction === 'delete' ? 'Delete trip' : pendingTripAction === 'leave' ? 'Leave trip' : 'Trip settings'}>
@@ -560,7 +573,6 @@ function Balances({ trip, expenses, bal, debts, byId, me, user, payments, paymen
   );
 }
 
-/* ---------------------------------- Insights ---------------------------------- */
 function SpendingTotals({ trip, bal, me }) {
   const maxPaid = Math.max(...trip.members.map((m) => Math.max(bal.paid[m.id] || 0, bal.consumed[m.id] || 0)), 1);
   return (
@@ -591,13 +603,17 @@ function SpendingTotals({ trip, bal, me }) {
 }
 
 function Insights({ trip, spends, bal, byId, me }) {
+  const [splurgeCategory, setSplurgeCategory] = useState('all');
+  const [splurgePayer, setSplurgePayer] = useState('all');
+  const [splurgeRange, setSplurgeRange] = useState('all');
+  const [splurgeSort, setSplurgeSort] = useState('amount-desc');
   const cur = trip.currency;
   if (!spends.length) return <Empty emoji="📊" title="No data yet" text="Insights appear once you add expenses." />;
 
   const trackedTotal = spends.reduce((sum, expense) => sum + expense.amount, 0);
   const byCat = Object.entries(spends.reduce((a, e) => { a[e.category] = (a[e.category] || 0) + e.amount; return a; }, {}))
     .map(([k, v]) => ({ key: k, value: v, color: (CATEGORIES[k] || CATEGORIES.other).color })).sort((a, b) => b.value - a.value);
-  const top = [...spends].sort((a, b) => b.amount - a.amount).slice(0, 5);
+  const top = filterAndSortSplurges(spends, { category: splurgeCategory, payer: splurgePayer, range: splurgeRange, sort: splurgeSort });
   const heads = trip.members.length;
   const personal = spends.filter((e) => e.personal).reduce((a, e) => a + e.amount, 0);
 
@@ -624,6 +640,41 @@ function Insights({ trip, spends, bal, byId, me }) {
 
       <div className="card glass">
         <h3>Biggest splurges 💸</h3>
+        <div className="splurge-controls">
+          <CustomSelect label="Category" value={splurgeCategory} onChange={setSplurgeCategory} options={[
+            { value: 'all', label: 'All categories' },
+            ...Object.entries(CATEGORIES).filter(([key]) => spends.some((expense) => expense.category === key)).map(([key, category]) =>
+              ({ value: key, label: `${category.emoji} ${category.label}` }))
+          ]} />
+          <CustomSelect label="Payer" value={splurgePayer} onChange={setSplurgePayer} options={[
+            { value: 'all', label: 'All payers' },
+            ...trip.members.map((member) => ({ value: member.id, label: `${member.name}${member.id === me?.id ? ' (you)' : ''}` }))
+          ]} />
+          <CustomSelect
+            label="Amount"
+            value={splurgeRange}
+            onChange={setSplurgeRange}
+            options={[
+              { value: 'all', label: 'All amounts' },
+              { value: 'under-500', label: `Under ${money(500, cur)}` },
+              { value: '500-1000', label: `${money(500, cur)} – ${money(999, cur)}` },
+              { value: '1000-5000', label: `${money(1000, cur)} – ${money(4999, cur)}` },
+              { value: '5000-plus', label: `${money(5000, cur)} and above` }
+            ]}
+          />
+          <CustomSelect
+            label="Sort"
+            value={splurgeSort}
+            onChange={setSplurgeSort}
+            options={[
+              { value: 'amount-desc', label: 'Amount: high to low' },
+              { value: 'amount-asc', label: 'Amount: low to high' },
+              { value: 'date-desc', label: 'Date: newest first' },
+              { value: 'date-asc', label: 'Date: oldest first' }
+            ]}
+          />
+        </div>
+        {top.length === 0 && <p className="muted small">No expenses match these filters.</p>}
         {top.map((e, i) => (
           <div key={e.id} className="top-row">
             <span className="rank">#{i + 1}</span>
@@ -846,7 +897,9 @@ function Crew({ trip, me, user, demo, role, expenses, drafts, toast, readOnly })
         </form>}
       </div>
 
-      <ProfileSheet open={Boolean(me && editProfile)} trip={trip} onClose={() => { setEditProfile(false); profileTrigger.current?.focus(); }} />
+      <Suspense fallback={<SheetFallback />}>
+        <ProfileSheet open={Boolean(me && editProfile)} trip={trip} onClose={() => { setEditProfile(false); profileTrigger.current?.focus(); }} />
+      </Suspense>
 
       <Sheet open={Boolean(transferGuestId)} onClose={closeTransfer} title={confirmTransfer ? 'Confirm reassignment' : 'Reassign guest transactions'} closeDisabled={busyMember}>
         {confirmTransfer && transferGuest && transferTarget ? <ActionConfirmation

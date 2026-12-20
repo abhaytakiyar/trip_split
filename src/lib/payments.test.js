@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { confirmedSettlements, exactSplitsMatch, validatePayerAmounts, paymentsOf } from './payments.js';
-import { computeBalances, expenseSettlementProgress, shareOf, trackedExpenseTotal } from './balances.js';
+import { computeBalances, expenseSettlementProgress, shareOf, trackedExpenseTotal, filterAndSortSplurges } from './balances.js';
 
 const members = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
 
@@ -56,6 +56,22 @@ test('tracked group spend includes personal and shared expenses', () => {
     { type: 'settlement', amount: 500 }
   ];
   assert.equal(trackedExpenseTotal(expenses), 100);
+});
+
+test('splurge filters and sorts by category, payer, amount and date', () => {
+  const expenses = [
+    { id: 'a', type: 'expense', category: 'food', paidBy: 'a', date: '2024-01-01', amount: 50 },
+    { id: 'b', type: 'expense', category: 'travel', payerAmounts: { b: 30, a: 20 }, date: '2024-01-03', amount: 100 },
+    { id: 'c', type: 'expense', category: 'food', paidBy: 'b', date: '2024-01-02', amount: 80 },
+    { id: 'd', type: 'settlement', amount: 999 }
+  ];
+  assert.deepEqual(filterAndSortSplurges(expenses).map((item) => item.id), ['b', 'c', 'a']);
+  assert.deepEqual(filterAndSortSplurges(expenses, { category: 'food' }).map((item) => item.id), ['c', 'a']);
+  assert.deepEqual(filterAndSortSplurges(expenses, { payer: 'b', sort: 'date-asc' }).map((item) => item.id), ['c', 'b']);
+  assert.deepEqual(filterAndSortSplurges(expenses, { sort: 'amount-asc' }).map((item) => item.id), ['a', 'c', 'b']);
+  assert.deepEqual(filterAndSortSplurges(expenses, { range: 'all' }).map((item) => item.id), ['b', 'c', 'a']);
+  assert.deepEqual(filterAndSortSplurges(expenses, { range: 'under-500' }).map((item) => item.id), ['b', 'c', 'a']);
+  assert.deepEqual(filterAndSortSplurges(expenses, { range: '5000-plus' }).map((item) => item.id), []);
 });
 
 test('multiple contributions work with exact and weighted splits', () => {

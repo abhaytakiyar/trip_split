@@ -6,7 +6,7 @@ import { addExpensesBulk } from '../lib/db';
 import { money, haptic } from '../lib/format';
 import { possibleStatementDuplicate } from '../lib/statementDuplicates';
 import { effectiveEndDate, isoDate } from '../lib/tripDates';
-import { Avatar, Sheet, useToast } from './ui';
+import { Avatar, CustomSelect, Sheet, useToast } from './ui';
 import SplitwiseImporter from './SplitwiseImporter';
 import DatePicker from './DatePicker';
 
@@ -241,9 +241,9 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
               <span className="cat-emoji" style={{ background: CATEGORIES[r.category].color + '33' }}>{CATEGORIES[r.category].emoji}</span>
               <div className="grow">
                 <input className="inline-edit" aria-label="Transaction description" maxLength={80} value={r.title} onChange={(e) => setRow(r.key, { title: e.target.value })} />
-                <small className="muted"><select className="inline-select" aria-label="Transaction category" value={r.category} onChange={(e) => setRow(r.key, { category: e.target.value })}>
-                  {Object.entries(CATEGORIES).map(([k, c]) => <option key={k} value={k}>{c.emoji} {c.label}</option>)}
-                </select></small>
+                <CustomSelect ariaLabel="Transaction category" value={r.category}
+                  onChange={(value) => setRow(r.key, { category: value })}
+                  options={Object.entries(CATEGORIES).map(([key, category]) => ({ value: key, label: `${category.emoji} ${category.label}` }))} />
               </div>
             </div>
             <div className="grid2">
@@ -255,7 +255,9 @@ function Importer({ onClose, onImportingChange, trip, me, uid, expenses }) {
               {r.referenceNumber ? ` · Ref ${r.referenceNumber}` : ''}
               {r.confidence != null ? ` · ${r.engine || 'OCR'} confidence ${Math.round(r.confidence * 100)}%` : ''}
             </p>}
-            <label className="field"><span>Transaction type</span><select className="input" value={r.isDebit ? 'debit' : 'credit'} onChange={(e) => setRow(r.key, { isDebit: e.target.value === 'debit' })}><option value="debit">Debit / expense</option><option value="credit">Credit / refund (not imported)</option></select></label>
+            <CustomSelect label="Transaction type" value={r.isDebit ? 'debit' : 'credit'}
+              onChange={(value) => setRow(r.key, { isDebit: value === 'debit' })}
+              options={[{ value: 'debit', label: 'Debit / expense' }, { value: 'credit', label: 'Credit / refund (not imported)' }]} />
             {r.flagReasons.length > 0 && (
               <div className="flags">{r.flagReasons.map((f) => <span key={f}><Flag size={11} /> {f}</span>)}</div>
             )}

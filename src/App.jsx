@@ -1,16 +1,22 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { Plane } from 'lucide-react';
 import { firebaseBackendEnabled, firebaseConfigured } from './firebase';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ToastProvider } from './components/ui';
 import Welcome from './components/Welcome';
-import Login from './pages/Login';
-import Home from './pages/Home';
-import Trip from './pages/Trip';
-import Join from './pages/Join';
 import ExpenseSync from './components/ExpenseSync';
 import ReleaseNotice from './components/ReleaseNotice';
 import UpdateBanner from './components/UpdateBanner';
+
+const Login = lazy(() => import('./pages/Login'));
+const Home = lazy(() => import('./pages/Home'));
+const Trip = lazy(() => import('./pages/Trip'));
+const Join = lazy(() => import('./pages/Join'));
+
+function RouteFallback() {
+  return <div className="splash" role="status" aria-label="Loading"><div className="logo-orb"><Plane size={28} aria-hidden="true" /></div></div>;
+}
 
 function Guard({ children }) {
   const { user, loading, freshLogin, dismissWelcome } = useAuth();
@@ -34,13 +40,15 @@ export default function App() {
       <ToastProvider>
         <ExpenseSync>
         {!firebaseBackendEnabled && <DemoBanner />}
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/" element={<Guard><Home /></Guard>} />
-          <Route path="/trip/:id" element={<Guard><Trip /></Guard>} />
-          <Route path="/join/:code" element={<Guard><Join /></Guard>} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        <Suspense fallback={<RouteFallback />}>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/" element={<Guard><Home /></Guard>} />
+            <Route path="/trip/:id" element={<Guard><Trip /></Guard>} />
+            <Route path="/join/:code" element={<Guard><Join /></Guard>} />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </Suspense>
         </ExpenseSync>
       </ToastProvider>
     </AuthProvider>

@@ -5,6 +5,7 @@ import { calendarDate } from '../lib/calendar';
 import { checkMemberLimit } from '../lib/permissions';
 import CoverCropper from './CoverCropper';
 import DatePicker from './DatePicker';
+import { CustomSelect } from './ui';
 
 const EMOJIS = ['🏝️', '🏔️', '🏕️', '🌆', '🚗', '🏖️', '🗼', '🎉', '🛕', '🌋', '🚂', '🛳️', '🍻', '❄️'];
 
@@ -111,9 +112,8 @@ export default function TripForm({ initial, withFriends, onSubmit, submitLabel =
       </div>
       <div className="grid2">
         <label className="field"><span>Currency</span>
-          <select className="input" value={t.currency} onChange={(e) => set('currency', e.target.value)}>
-            {CURRENCIES.map((c) => <option key={c}>{c}</option>)}
-          </select>
+          <CustomSelect label="Currency" value={t.currency} onChange={(value) => set('currency', value)}
+            options={CURRENCIES.map((currency) => ({ value: currency, label: currency }))} />
         </label>
         <label className="field"><span>Budget (optional)</span><input className="input" type="number" inputMode="decimal" min="0" value={t.budget} onChange={(e) => set('budget', e.target.value)} placeholder="0" /></label>
       </div>

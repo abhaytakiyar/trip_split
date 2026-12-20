@@ -1,11 +1,76 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { X, Sun, Moon, SunMoon, ChevronDown } from 'lucide-react';
+import { X, Sun, Moon, SunMoon, ChevronDown, Check } from 'lucide-react';
 import { colorFor, initials, haptic } from '../lib/format';
 import { RELEASE_NOTES } from '../lib/releaseNotes';
 import { getThemePref, setThemePref } from '../lib/theme';
 import FeedbackForm from './FeedbackForm';
 
 const THEME_OPTS = [['system', 'Auto', SunMoon], ['light', 'Light', Sun], ['dark', 'Dark', Moon]];
+
+export function CustomSelect({ label, value, options, onChange, disabled = false, ariaLabel, className = '' }) {
+  const [open, setOpen] = useState(false);
+  const wrapper = useRef(null);
+  const trigger = useRef(null);
+  const selected = options.find((option) => option.value === value) || options[0];
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const closeOutside = (event) => {
+      if (!wrapper.current?.contains(event.target)) setOpen(false);
+    };
+    const closeEscape = (event) => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', closeOutside);
+    document.addEventListener('keydown', closeEscape);
+    return () => {
+      document.removeEventListener('pointerdown', closeOutside);
+      document.removeEventListener('keydown', closeEscape);
+    };
+  }, [open]);
+
+  const choose = (option) => {
+    onChange(option.value);
+    setOpen(false);
+    trigger.current?.focus();
+  };
+
+  return (
+    <div className={`custom-select ${className}`} ref={wrapper}>
+      {label && <span className="custom-select-label">{label}</span>}
+      <button ref={trigger} type="button" className="input custom-select-trigger" aria-label={ariaLabel || label}
+        aria-haspopup="listbox" aria-expanded={open} disabled={disabled}
+        onClick={() => setOpen((current) => !current)}
+        onKeyDown={(event) => {
+          if (event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}>
+        <span>{selected?.label}</span><ChevronDown size={15} className={open ? 'open' : ''} />
+      </button>
+      {open && <div className="custom-select-menu" role="listbox" aria-label={`${ariaLabel || label || 'Select'} options`}>
+        {options.map((option, index) => (
+          <button type="button" role="option" aria-selected={option.value === value} key={option.value}
+            className={option.value === value ? 'selected' : ''} onClick={() => choose(option)}
+            onKeyDown={(event) => {
+              if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+                event.preventDefault();
+                const offset = event.key === 'ArrowDown' ? 1 : -1;
+                const controls = wrapper.current?.querySelectorAll('.custom-select-menu button');
+                controls?.[(index + offset + options.length) % options.length]?.focus();
+              }
+            }}>
+            <span>{option.label}</span>{option.value === value && <Check size={15} />}
+          </button>
+        ))}
+      </div>}
+    </div>
+  );
+}
 
 const shortVersion = (version) => `v${version.split('.').slice(0, 2).join('.')}`;
 export const APP_VERSION = shortVersion(__APP_VERSION__);

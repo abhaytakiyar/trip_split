@@ -3,6 +3,9 @@ import { registerSW } from 'virtual:pwa-register';
 let available = false;
 let update;
 const listeners = new Set();
+let updateInterval = null;
+let visibilityHandler = null;
+let registeredRegistration = null;
 
 export const isUpdateAvailable = () => available;
 export function subscribeToUpdates(listener) {
@@ -11,6 +14,11 @@ export function subscribeToUpdates(listener) {
 }
 
 export function registerUpdates() {
+  if (updateInterval) clearInterval(updateInterval);
+  if (visibilityHandler) document.removeEventListener('visibilitychange', visibilityHandler);
+  updateInterval = null;
+  visibilityHandler = null;
+  registeredRegistration = null;
   update = registerSW({
     immediate: true,
     onNeedRefresh() {
@@ -22,11 +30,13 @@ export function registerUpdates() {
     },
     onRegisteredSW(_url, registration) {
       if (!registration) return;
+      registeredRegistration = registration;
       const check = () => registration.update().catch((error) => console.error('Could not check for app updates:', error));
-      setInterval(check, 30 * 60 * 1000);
-      document.addEventListener('visibilitychange', () => {
+      updateInterval = setInterval(check, 30 * 60 * 1000);
+      visibilityHandler = () => {
         if (document.visibilityState === 'visible') check();
-      });
+      };
+      document.addEventListener('visibilitychange', visibilityHandler);
     }
   });
 }

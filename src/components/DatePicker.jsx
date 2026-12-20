@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight } from 'lucide-react';
 import { calendarDate, calendarDays, clampCalendarDate, moveDay, moveMonth } from '../lib/calendar';
+import { CustomSelect } from './ui';
 
 const locale = undefined;
 const fullDate = new Intl.DateTimeFormat(locale, { dateStyle: 'full', timeZone: 'UTC' });
@@ -101,15 +102,15 @@ export default function DatePicker({ label, value, onChange, min, max, required 
             <div className="calendar-nav">
               <button type="button" className="calendar-nav-button" aria-label="Previous month" onClick={() => changeMonth(-1)}
                 disabled={!moveMonth(focused, -1) || (minimum && moveMonth(focused, -1).slice(0, 7) < minimum.slice(0, 7))}><ChevronLeft size={20} /></button>
-              <select aria-label="Month" value={month} onChange={(event) => changeMonth(Number(event.target.value) - month)}>
-                {Array.from({ length: 12 }, (_, index) => {
+              <CustomSelect ariaLabel="Month" value={String(month)}
+                onChange={(value) => changeMonth(Number(value) - month)}
+                options={Array.from({ length: 12 }, (_, index) => {
                   const date = new Date(Date.UTC(2024, index, 1));
-                  return <option key={index} value={index}>{monthName.format(date)}</option>;
-                })}
-              </select>
-              <select aria-label="Year" value={year} onChange={(event) => changeMonth((Number(event.target.value) - year) * 12)}>
-                {years.map((item) => <option key={item} value={item}>{item}</option>)}
-              </select>
+                  return { value: String(index), label: monthName.format(date) };
+                })} />
+              <CustomSelect ariaLabel="Year" value={String(year)}
+                onChange={(value) => changeMonth((Number(value) - year) * 12)}
+                options={years.map((item) => ({ value: String(item), label: String(item) }))} />
               <button type="button" className="calendar-nav-button" aria-label="Next month" onClick={() => changeMonth(1)}
                 disabled={!moveMonth(focused, 1) || (maximum && moveMonth(focused, 1).slice(0, 7) > maximum.slice(0, 7))}><ChevronRight size={20} /></button>
             </div>

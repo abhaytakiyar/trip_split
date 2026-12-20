@@ -20,6 +20,30 @@ export function trackedExpenseTotal(expenses) {
     .reduce((total, expense) => total + (Number(expense.amount) || 0), 0);
 }
 
+export function filterAndSortSplurges(expenses, { category = 'all', payer = 'all', range = 'all', sort = 'amount-desc' } = {}) {
+  const filtered = expenses.filter((expense) => {
+    if (expense.type === 'settlement') return false;
+    if (category !== 'all' && expense.category !== category) return false;
+    if (payer !== 'all') {
+      const payers = expense.payerAmounts && Object.keys(expense.payerAmounts).length
+        ? Object.keys(expense.payerAmounts)
+        : [expense.paidBy];
+      if (!payers.includes(payer)) return false;
+    }
+    if (range === 'under-500' && expense.amount >= 500) return false;
+    if (range === '500-1000' && (expense.amount < 500 || expense.amount >= 1000)) return false;
+    if (range === '1000-5000' && (expense.amount < 1000 || expense.amount >= 5000)) return false;
+    if (range === '5000-plus' && expense.amount < 5000) return false;
+    return true;
+  });
+  return [...filtered].sort((first, second) => {
+    if (sort === 'amount-asc') return first.amount - second.amount;
+    if (sort === 'date-desc') return (second.date || '').localeCompare(first.date || '');
+    if (sort === 'date-asc') return (first.date || '').localeCompare(second.date || '');
+    return second.amount - first.amount;
+  });
+}
+
 export function computeBalances(members, expenses) {
   const net = Object.fromEntries(members.map((m) => [m.id, 0]));
   const paid = Object.fromEntries(members.map((m) => [m.id, 0]));

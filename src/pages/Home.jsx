@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell, Users, Check, Camera } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -10,9 +10,14 @@ import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus, unread
 import { cameraQrErrorMessage, inviteCodeFromQrPayload, shareTripInvite } from '../lib/shareTrip';
 import { ActionConfirmation, Sheet, Empty, useToast, Avatar, ThemeToggle, VersionTag, AppFooter } from '../components/ui';
 import { useExpenseDrafts } from '../components/ExpenseSync';
-import TripForm from '../components/TripForm';
-import ProfileSheet from '../components/ProfileSheet';
 import { effectiveEndDate } from '../lib/tripDates';
+
+const TripForm = lazy(() => import('../components/TripForm'));
+const ProfileSheet = lazy(() => import('../components/ProfileSheet'));
+
+function DialogFallback() {
+  return <div className="sheet-loading" role="status" aria-label="Loading">Loading…</div>;
+}
 
 function tripStatus(t) {
   const today = todayISO();
@@ -49,6 +54,8 @@ function activityTime(item) {
 function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   const { user, demo } = useAuth();
   const drafts = useExpenseDrafts();
+  const cardRef = useRef(null);
+  const [visible, setVisible] = useState(typeof IntersectionObserver === 'undefined');
   const [expenses, setExpenses] = useState({ items: null, error: '' });
   const [payments, setPayments] = useState({ items: null, error: '' });
   const [activity, setActivity] = useState({ items: null, error: '' });
@@ -59,6 +66,21 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   const status = tripStatus(trip);
 
   useEffect(() => {
+    if (typeof IntersectionObserver === 'undefined') { setVisible(true); return undefined; }
+    const element = cardRef.current;
+    if (!element) return undefined;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry.isIntersecting) {
+        setVisible(true);
+        observer.disconnect();
+      }
+    }, { rootMargin: '200px 0px' });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return undefined;
     setExpenses({ items: null, error: '' });
     setPayments({ items: null, error: '' });
     const stopExpenses = watchExpenses(trip.id,
@@ -71,7 +93,7 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
       (items) => setActivity({ items, error: '' }),
       (error) => setActivity({ items: null, error: error.message || String(error) }));
     return () => { stopExpenses(); stopPayments(); stopActivity(); };
-  }, [trip.id]);
+  }, [trip.id, visible]);
   const attention = tripAttention({
     trip, uid: user.uid, expenses: expenses.items, payments: payments.items,
     requests: null, drafts
@@ -140,7 +162,7 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   </div>;
 
   return (
-    <div className={`trip-card ${trip.cover ? 'has-cover' : ''}`} style={{ height: TRIP_CARD_HEIGHT, background: tripBg(trip, { lightCoverOverlay: true }), backgroundClip: 'padding-box', animationDelay: `${index * 60}ms` }}>
+    <div ref={cardRef} className={`trip-card ${trip.cover ? 'has-cover' : ''}`} style={{ height: TRIP_CARD_HEIGHT, background: tripBg(trip, { lightCoverOverlay: true }), backgroundClip: 'padding-box', animationDelay: `${index * 60}ms` }}>
       <Link to={`/trip/${trip.id}`} className="trip-card-link"
         onContextMenu={(event) => event.preventDefault()}
         onPointerDown={startPress} onPointerMove={movePress} onPointerUp={endPress} onPointerCancel={endPress}
@@ -439,7 +461,9 @@ export default function Home() {
 
       <AppFooter />
 
-      <ProfileSheet open={sheet === 'profile'} onClose={() => { setSheet(null); profileTrigger.current?.focus(); }} />
+      <Suspense fallback={<DialogFallback />}>
+        <ProfileSheet open={sheet === 'profile'} onClose={() => { setSheet(null); profileTrigger.current?.focus(); }} />
+      </Suspense>
 
       <Sheet open={sheet === 'signOut'} onClose={closeSignOut} title="Sign out" closeDisabled={signingOut}>
         {signOutError && <p className="error" role="alert">{signOutError}</p>}
@@ -495,11 +519,13 @@ export default function Home() {
       </Sheet>
 
       <Sheet open={sheet === 'new'} onClose={() => setSheet(null)} title="New trip" tall>
-        <TripForm withFriends onSubmit={async (data, friends) => {
-          const id = await createTrip(user, data, friends);
-          toast('Trip created');
-          nav(`/trip/${id}`);
-        }} />
+        <Suspense fallback={<DialogFallback />}>
+          <TripForm withFriends onSubmit={async (data, friends) => {
+            const id = await createTrip(user, data, friends);
+            toast('Trip created');
+            nav(`/trip/${id}`);
+          }} />
+        </Suspense>
       </Sheet>
 
       <Sheet open={sheet === 'join'} onClose={() => { setQrScanning(false); setSheet(null); }} title="Join a trip 🎟️">
@@ -530,7 +556,7 @@ export default function Home() {
       </Sheet>
 
       <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canEdit} onClose={closeActions} title="Edit trip ✏️">
-        {selectedTrip && canEdit && <TripForm
+        {selectedTrip && canEdit && <Suspense fallback={<DialogFallback />}><TripForm
           initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '' }}
           submitLabel="Save changes" onSubmit={async (data) => {
             if (!canEditTrip(user, selectedTrip)) return toast('Your trip permissions have changed', 'err');
@@ -543,7 +569,7 @@ export default function Home() {
               toast('Trip updated ✅');
             } catch (err) { toast(err.message, 'err'); }
             finally { setBusyAction(false); }
-          }} />}
+          }} /></Suspense>}
       </Sheet>
 
       <Sheet open={sheet === 'deleteTrip' && Boolean(selectedTrip) && role === 'owner'} onClose={closeActions} title="Delete trip">
