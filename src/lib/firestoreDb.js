@@ -14,7 +14,8 @@ import { decodeExpense, encodeExpense } from './financialProof';
 import { tripChangeTypes } from './tripActivity';
 import { reassignGuestTransaction } from './guestReassignment';
 import { applyJoinRequestMember } from './joinRequest';
-import { validateLocation } from '../explore/geo';
+import { tripLocations, validateLocation } from '../explore/geo';
+import { encodeTripLocations } from './firestoreLocations';
 
 export const uid8 = () => Math.random().toString(36).slice(2, 10);
 
@@ -238,6 +239,8 @@ export async function reversePayment(tripId, paymentId, uid, reason = '') {
 }
 
 export async function createTrip(user, data, extraNames = []) {
+  validateLocation(data);
+  if (data.locations?.length) throw new Error('Add places after creating your trip.');
   const me = meAsMember(user);
   const members = [me, ...extraNames.filter(Boolean).map((name) => ({ id: uid8(), name, uid: null, photo: null, upi: '' }))];
   checkMemberLimit(members.length);
@@ -251,7 +254,7 @@ export async function createTrip(user, data, extraNames = []) {
     const existingShort = await tx.get(shortRef);
     if (existing.exists() || existingShort.exists()) throw new Error('Trip code already exists. Please try again.');
     tx.set(tripRef, {
-      ...data,
+      ...encodeTripLocations(data),
       joinCode: code,
       shortCode,
       createdBy: user.uid,
@@ -273,8 +276,10 @@ export async function updateTrip(tripId, data) {
   await runTransaction(db, async (tx) => {
     const snapshot = await tx.get(ref);
     if (!snapshot.exists()) throw new Error('Trip not found');
-    tx.update(ref, data);
-    if (!data.deleted) tripChangeTypes(snapshot.data(), data).forEach((type) => addActivity(tx, tripId, type));
+    tx.update(ref, encodeTripLocations(data));
+    const before = snapshot.data();
+    if ('locations' in before) before.locations = tripLocations(before);
+    if (!data.deleted) tripChangeTypes(before, data).forEach((type) => addActivity(tx, tripId, type));
   });
 }
 export const deleteTrip = (tripId) => updateTrip(tripId, {

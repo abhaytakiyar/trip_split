@@ -9,6 +9,9 @@ test('reports trip and participant changes without treating defaults as edits', 
     ['trip_updated', 'member_joined', 'member_removed']);
   assert.deepEqual(tripChangeTypes(before, { members: [{ id: 'a', name: 'Edited' }, { id: 'b' }] }), []);
   assert.deepEqual(tripChangeTypes(before, { lat: 0, lng: 10, placeName: 'Place', tag: 'Food' }), ['trip_updated']);
+  const places = [{ lat: 0, lng: 10, placeName: 'Place' }];
+  assert.deepEqual(tripChangeTypes({ ...before, locations: places }, { locations: [...places] }), []);
+  assert.deepEqual(tripChangeTypes({ ...before, locations: places }, { locations: [] }), ['trip_updated']);
 });
 
 test('read state is per account and trip, persists and reports invalid storage', () => {

@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { MapPin } from 'lucide-react';
+import { MapPin, X } from 'lucide-react';
 import { CustomSelect } from '../components/ui';
-import { hasLocation, placeSearchResults, TAGS } from './geo';
+import { MAX_LOCATIONS, placeSearchResults, TAGS, tripLocations } from './geo';
 import PlaceCredit from './PlaceCredit';
 
 export default function LocationPicker({ location, onChange }) {
-  const [query, setQuery] = useState(location.placeName || '');
+  const [query, setQuery] = useState('');
   const [results, setResults] = useState([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
@@ -16,6 +16,7 @@ export default function LocationPicker({ location, onChange }) {
   const searchRow = useRef(null);
   const resultsMenu = useRef(null);
   const searchInput = useRef(null);
+  const places = tripLocations(location);
   useEffect(() => () => { clearTimeout(searchTimer.current); request.current?.abort(); }, []);
 
   useLayoutEffect(() => {
@@ -106,9 +107,21 @@ export default function LocationPicker({ location, onChange }) {
       searchTimer.current = setTimeout(() => search(value), 500);
     }
   };
+  const updatePlaces = (next) => {
+    const first = next[0];
+    onChange({ locations: next, lat: first?.lat ?? null, lng: first?.lng ?? null, placeName: first?.placeName || '' });
+  };
 
   return <div className="field">
-    <span>Location (optional)</span>
+    <span>Places (optional)</span>
+    {places.length > 0 && <ul className="location-saved" aria-label="Saved places">
+      {places.map((place, index) => <li key={`${place.lat}-${place.lng}-${place.placeName}-${index}`}>
+        <span><MapPin size={16} aria-hidden="true" /> {place.placeName || 'Unnamed place'}</span>
+        <button type="button" className="location-remove" aria-label={`Remove ${place.placeName || 'unnamed place'}`}
+          onClick={() => updatePlaces(places.filter((_, itemIndex) => itemIndex !== index))}><X size={17} /></button>
+      </li>)}
+    </ul>}
+    {places.length >= MAX_LOCATIONS ? <small className="muted">You can add up to {MAX_LOCATIONS} places.</small> : <>
     <small className="muted">Type at least 3 characters for suggestions. Your search is shared with another company to find places.</small>
     <div className="location-search" ref={searchRow}>
       <input className="input" ref={searchInput} aria-label="Search for a place" maxLength={100} value={query}
@@ -117,26 +130,32 @@ export default function LocationPicker({ location, onChange }) {
         onClick={() => { clearTimeout(searchTimer.current); search(query); }}>{busy ? 'Searching…' : 'Find on map'}</button>
     </div>
     <small className="muted location-search-status" role="status">
-      {message || (busy ? 'Searching places…' : hasLocation(location) ? `Selected: ${location.placeName || 'Unnamed location'}` : '')}
+      {message || (busy ? 'Searching places…' : '')}
     </small>
     {results.length > 0 && resultsPosition && searchRow.current && createPortal(
       <div className="location-results" ref={resultsMenu} role="group" aria-label="Place search results" style={resultsPosition}>
         {results.map((place, index) => {
           const [name, ...details] = place.name.split(', ');
           return <button type="button" key={`${place.lng}-${place.lat}-${index}`}
-            onClick={() => { cancelSearch(); onChange({ lat: place.lat, lng: place.lng, placeName: place.name }); setQuery(place.name); setResults([]); setMessage(''); }}>
+            onClick={() => {
+              cancelSearch();
+              if (places.some((saved) => saved.lat === place.lat && saved.lng === place.lng && saved.placeName === place.name)) {
+                setMessage('This place has already been added.');
+              } else {
+                updatePlaces([...places, { lat: place.lat, lng: place.lng, placeName: place.name }]);
+                setQuery(''); setMessage('Place added.');
+              }
+              setResults([]);
+            }}>
             <MapPin size={16} aria-hidden="true" /><span><strong>{name}</strong>{details.length > 0 && <small>{details.join(', ')}</small>}</span>
           </button>;
         })}
         <PlaceCredit />
       </div>, searchRow.current.closest('[role="dialog"]') || document.body
     )}
+    </>}
     <PlaceCredit />
     <CustomSelect label="Trip tag" value={location.tag || ''} onChange={(tag) => onChange({ tag })}
       options={[{ value: '', label: 'No tag' }, ...TAGS.map((tag) => ({ value: tag, label: tag }))]} />
-    {(hasLocation(location) || location.placeName || location.tag) && <button type="button" className="btn ghost"
-      onClick={() => { cancelSearch(); onChange({ lat: null, lng: null, placeName: '', tag: '' }); setQuery(''); setResults([]); setMessage(''); }}>
-      Remove location
-    </button>}
   </div>;
 }

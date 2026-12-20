@@ -31,7 +31,8 @@ export function saveActivityReadStatus(storage, uid, seen, activities) {
 export function tripChangeTypes(before, changes) {
   const types = [];
   const normalize = (key, value) => value ?? (key === 'budget' || key === 'theme' ? 0 : '');
-  if (TRIP_FIELDS.some((key) => key in changes && normalize(key, changes[key]) !== normalize(key, before[key]))) types.push('trip_updated');
+  if (TRIP_FIELDS.some((key) => key in changes && normalize(key, changes[key]) !== normalize(key, before[key]))
+    || ('locations' in changes && JSON.stringify(changes.locations) !== JSON.stringify(before.locations ?? []))) types.push('trip_updated');
   if (changes.members) {
     const beforeIds = new Set(before.members.map((member) => member.id));
     const afterIds = new Set(changes.members.map((member) => member.id));

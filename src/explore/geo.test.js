@@ -1,12 +1,19 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { demoLocations, hasLocation, placeSearchResults, searchTrips, tripFeatures, validateLocation } from './geo.js';
+import { demoLocations, hasLocation, mapPreviewPadding, placeSearchResults, searchTrips, tripFeatures, tripLocations, tripPlaceEntries, validateLocation } from './geo.js';
 import { dismissMapHint, mapStateKey, readMapHint, readMapState, saveMapState } from './persist.js';
+
+test('keeps the selected map center between the filters and trip preview', () => {
+  const padding = mapPreviewPadding(800, 180, 550);
+  const centerY = (800 + padding.top - padding.bottom) / 2;
+  assert.ok(centerY > 180 && centerY < 550);
+  assert.deepEqual(mapPreviewPadding(300, 180, 160), { top: 192, bottom: 107, left: 0, right: 0 });
+});
 
 test('only valid coordinates become map features and demo samples do not overwrite saved locations', () => {
   const trips = [{ id: 'zero', name: 'Zero trip', lat: 0, lng: 0 }, { id: 'bad', lat: 91, lng: 0 }, { id: 'missing' }];
   assert.equal(hasLocation(trips[0]), true);
-  assert.deepEqual(tripFeatures(trips).features.map((feature) => feature.id), ['zero']);
+  assert.equal(tripFeatures(trips).features.length, 1);
   assert.equal(tripFeatures(trips).features[0].properties.name, 'Zero trip');
   const samples = demoLocations([{ id: 'goa-demo' }, { id: 'feature-test-demo', lat: null }], true);
   assert.equal(hasLocation(samples[0]), true);
@@ -25,10 +32,45 @@ test('rejects invalid coordinates, names and tags while allowing cleared locatio
 
 test('searches trip names and places without requiring a location', () => {
   const trips = [{ id: 'a', name: 'Beach Trip', placeName: 'Goa, India' }, { id: 'b', name: 'Mountain trip' }, { id: 'c' }];
-  assert.deepEqual(searchTrips(trips, ' GOA ').map((trip) => trip.id), ['a']);
-  assert.deepEqual(searchTrips(trips, 'TRIP').map((trip) => trip.id), ['a', 'b']);
+  assert.deepEqual(searchTrips(trips, ' GOA ').map(({ trip }) => trip.id), ['a']);
+  assert.deepEqual(searchTrips(trips, 'TRIP').map(({ trip }) => trip.id), ['a', 'b']);
   assert.deepEqual(searchTrips(trips, 'missing'), []);
   assert.deepEqual(searchTrips(trips, ' '), []);
+});
+
+test('maps, searches and selects each place independently while preserving legacy and cleared locations', () => {
+  const places = [
+    { lat: 15, lng: 73, placeName: 'Goa' },
+    { lat: 19, lng: 72, placeName: 'Mumbai' }
+  ];
+  const trip = { id: 'trip', name: 'Holiday', lat: 15, lng: 73, placeName: 'Goa', locations: places };
+  const legacy = { id: 'old', lat: 0, lng: 0, placeName: 'Old place' };
+  const features = tripFeatures([trip, legacy]).features;
+  assert.deepEqual(features.map((feature) => feature.geometry.coordinates), [[73, 15], [72, 19], [0, 0]]);
+  assert.equal(new Set(features.map((feature) => feature.id)).size, 3);
+  const result = searchTrips([trip], 'mumbai');
+  assert.equal(result.length, 1);
+  assert.equal(result[0].place.placeName, 'Mumbai');
+  assert.equal(result[0].id, features[1].id);
+  assert.equal(tripPlaceEntries([{ ...trip, locations: [places[1]] }])[0].id, result[0].id);
+  assert.equal(tripLocations(legacy)[0].placeName, 'Old place');
+  assert.equal(hasLocation({ ...trip, locations: [] }), false);
+  assert.equal(hasLocation(demoLocations([{ id: 'goa-demo', locations: [] }], true)[0]), false);
+  assert.deepEqual(searchTrips([{ ...trip, locations: [] }], 'goa'), []);
+  const stored = { ...trip, locations: [{ point: { latitude: 19, longitude: 72 }, placeName: 'Mumbai' }] };
+  assert.deepEqual(tripLocations(stored), [places[1]]);
+  assert.deepEqual(tripFeatures([stored]).features[0].geometry.coordinates, [72, 19]);
+});
+
+test('validates multiple places and the 20-place limit', () => {
+  const places = Array.from({ length: 20 }, (_, i) => ({ lat: i, lng: i, placeName: `Place ${i}` }));
+  validateLocation({ locations: places });
+  validateLocation({ locations: [] });
+  assert.throws(() => validateLocation({ locations: [...places, places[0]] }), /20 places/);
+  assert.throws(() => validateLocation({ locations: [places[0], places[0]] }), /already been added/);
+  assert.throws(() => validateLocation({ locations: [{ ...places[0], lat: 91 }] }), /Invalid saved place/);
+  assert.throws(() => validateLocation({ locations: [{ ...places[0], extra: true }] }), /Invalid saved place/);
+  assert.throws(() => validateLocation({ locations: null }), /20 places/);
 });
 
 test('reads place suggestions with valid names and coordinates', () => {

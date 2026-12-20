@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, ChevronRight, Layers, LocateFixed, Search, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { watchMyTrips } from '../lib/db';
 import { prettyDate } from '../lib/format';
 import { effectiveEndDate } from '../lib/tripDates';
-import { demoLocations, hasLocation, searchTrips, TAGS, TAG_COLORS, tripFeatures } from './geo';
+import { demoLocations, hasLocation, mapPreviewPadding, searchTrips, TAGS, TAG_COLORS, tripFeatures, tripPlaceEntries } from './geo';
 import { MAP_STYLES } from './mapStyles';
 import { dismissMapHint, mapStateKey, readMapHint, readMapState, saveMapState } from './persist';
 import PlaceCredit from './PlaceCredit';
@@ -66,12 +66,15 @@ export default function ExploreMap() {
   const [moreTags, setMoreTags] = useState(false);
   const [message, setMessage] = useState('');
   const mapContainer = useRef(null);
+  const filtersRef = useRef(null);
+  const previewRef = useRef(null);
   const mapRef = useRef(null);
   const layersTrigger = useRef(null);
   const chipsRef = useRef(null);
   const messageTimer = useRef(null);
   const persistTimer = useRef(null);
   const pendingFit = useRef(!saved.center);
+  const selectionZoom = useRef(null);
   const mapStyle = useRef(style);
   const current = useRef({ data: emptyData, selectedId: null, position: null, scope, tag, style, center: saved.center || [78, 20], zoom: saved.zoom });
   const available = useMemo(() => demoLocations(trips || [], demo).filter((trip) => trip.memberUids?.includes(user.uid)), [trips, demo, user.uid]);
@@ -80,7 +83,8 @@ export default function ExploreMap() {
     [available, scope, tag, user.uid]);
   const filtered = useMemo(() => scoped.filter(hasLocation), [scoped]);
   const matches = useMemo(() => searchTrips(scoped, query), [scoped, query]);
-  const selected = scoped.find((trip) => trip.id === selectedId);
+  const entries = useMemo(() => tripPlaceEntries(scoped), [scoped]);
+  const selected = entries.find((entry) => entry.id === selectedId);
   const data = useMemo(() => tripFeatures(filtered), [filtered]);
 
   const hideHint = () => { setHintVisible(false); dismissMapHint(storage, key); };
@@ -143,7 +147,7 @@ export default function ExploreMap() {
           setSearchOpen(false);
           if (!map.getLayer('trip-pins') || !map.getLayer('clusters')) return;
           const pin = map.queryRenderedFeatures(event.point, { layers: ['trip-pins', 'trip-labels'] })[0];
-          if (pin) { setSelectedId(pin.properties.id); hideHint(); return; }
+          if (pin) { selectionZoom.current = null; setSelectedId(pin.properties.id); hideHint(); return; }
           const cluster = map.queryRenderedFeatures(event.point, { layers: ['clusters'] })[0];
           if (cluster) {
             try {
@@ -172,9 +176,10 @@ export default function ExploreMap() {
       addTripLayers(map, data, selectedId, current.current.position, style);
       if (pendingFit.current && trips !== null) {
         pendingFit.current = false;
-        if (filtered.length === 1) map.flyTo({ center: [filtered[0].lng, filtered[0].lat], zoom: 11, duration: duration() });
-        else if (filtered.length > 1) {
-          const lngs = filtered.map((trip) => trip.lng), lats = filtered.map((trip) => trip.lat);
+        if (data.features.length === 1) map.flyTo({ center: data.features[0].geometry.coordinates, zoom: 11, duration: duration() });
+        else if (data.features.length > 1) {
+          const lngs = data.features.map((feature) => feature.geometry.coordinates[0]);
+          const lats = data.features.map((feature) => feature.geometry.coordinates[1]);
           map.fitBounds([[Math.min(...lngs), Math.min(...lats)], [Math.max(...lngs), Math.max(...lats)]],
             { padding: { top: 200, bottom: 220, left: 50, right: 80 }, duration: duration(), maxZoom: 11 });
         }
@@ -182,6 +187,31 @@ export default function ExploreMap() {
     }
     save();
   }, [data, selectedId, scope, tag, style, mapReady, trips]);
+  useLayoutEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return undefined;
+    const updatePadding = () => {
+      const filters = filtersRef.current;
+      const preview = previewRef.current;
+      const height = mapContainer.current?.clientHeight || 0;
+      const padding = filters && preview && selected?.place
+        ? mapPreviewPadding(height, filters.offsetTop + filters.offsetHeight, preview.offsetTop)
+        : { top: 0, bottom: 0, left: 0, right: 0 };
+      const currentPadding = map.getPadding();
+      if (Object.keys(padding).some((side) => padding[side] !== currentPadding[side])) map.setPadding(padding);
+    };
+    updatePadding();
+    if (selected?.place) {
+      map.easeTo({ center: [selected.place.lng, selected.place.lat], zoom: selectionZoom.current ?? map.getZoom(), duration: duration() });
+      selectionZoom.current = null;
+    }
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updatePadding);
+    if (filtersRef.current) observer?.observe(filtersRef.current);
+    if (previewRef.current) observer?.observe(previewRef.current);
+    if (mapContainer.current) observer?.observe(mapContainer.current);
+    window.addEventListener('resize', updatePadding);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', updatePadding); };
+  }, [selectedId, selected?.place?.lat, selected?.place?.lng, mapReady]);
   useEffect(() => {
     const map = mapRef.current;
     if (map && mapStyle.current !== style) {
@@ -201,13 +231,15 @@ export default function ExploreMap() {
     return () => window.removeEventListener('keydown', escape);
   }, [layersOpen, searchOpen, query, selectedId]);
   const changeFilter = (setter, value) => { pendingFit.current = true; setSelectedId(null); setter(value); };
-  const selectTrip = (trip) => {
-    setSelectedId(trip.id);
+  const selectTrip = ({ id, place }) => {
+    selectionZoom.current = place ? 11 : null;
+    if (id === selectedId && place && mapRef.current) {
+      mapRef.current.easeTo({ center: [place.lng, place.lat], zoom: 11, duration: duration() });
+      selectionZoom.current = null;
+    }
+    setSelectedId(id);
     setSearchOpen(false);
     hideHint();
-    if (hasLocation(trip) && mapRef.current?.isStyleLoaded()) {
-      mapRef.current.flyTo({ center: [trip.lng, trip.lat], zoom: 11, duration: duration() });
-    }
   };
   const notify = (text) => { setMessage(text); clearTimeout(messageTimer.current); messageTimer.current = setTimeout(() => setMessage(''), 3000); };
   const locate = () => {
@@ -230,7 +262,7 @@ export default function ExploreMap() {
 
   return <main className="explore" aria-label="Explore map">
     <div className="explore-canvas" ref={mapContainer} />
-    <div className="explore-filters">
+    <div className="explore-filters" ref={filtersRef}>
       <div className="explore-filter-header">
         <Link className="explore-back" to="/" aria-label="Back to trips"><ArrowLeft size={20} /></Link>
         <div className="explore-scope" role="group" aria-label="Trip scope">
@@ -253,8 +285,8 @@ export default function ExploreMap() {
             onChange={(event) => { setQuery(event.target.value); setSearchOpen(true); }} />
         </div>
         {searchOpen && query.trim() && trips !== null && <div className="explore-search-results" aria-label="Trip search results">
-          {matches.length ? matches.map((trip) => <button type="button" key={trip.id} onClick={() => selectTrip(trip)}>
-            <strong>{trip.name}</strong><small>{hasLocation(trip) ? trip.placeName || 'Location set' : 'No location set'}</small>
+          {matches.length ? matches.map((entry) => <button type="button" key={entry.id} onClick={() => selectTrip(entry)}>
+            <strong>{entry.trip.name}</strong><small>{entry.place ? entry.place.placeName || 'Location set' : 'No location set'}</small>
           </button>) : <div role="status">No matching trips</div>}
           <PlaceCredit />
         </div>}
@@ -277,17 +309,17 @@ export default function ExploreMap() {
       <button type="button" aria-label="Dismiss map tip" onClick={hideHint}><X size={16} /></button>
     </div>}
     {(offline || mapUnavailable) && filtered.length > 0 && <div className="explore-offline-list" aria-label="Trips with locations">
-      {filtered.map((trip) => <button type="button" key={trip.id} onClick={() => setSelectedId(trip.id)}>{trip.name} · {trip.placeName || 'Location'}</button>)}
+      {entries.filter((entry) => entry.place).map((entry) => <button type="button" key={entry.id} onClick={() => setSelectedId(entry.id)}>{entry.trip.name} · {entry.place.placeName || 'Location'}</button>)}
       <PlaceCredit />
     </div>}
-    {selected && <div className="explore-card">
+    {selected && <div className="explore-card" ref={previewRef}>
       <button type="button" className="explore-card-close" aria-label="Close trip preview" onClick={() => setSelectedId(null)}><X size={18} /></button>
-      <h2>{selected.name}</h2>
-      <div className="explore-card-place"><span>{selected.placeName || (hasLocation(selected) ? 'Unnamed location' : 'No location set')}</span>
-        {selected.tag && <span className="explore-tag" style={{ backgroundColor: TAG_COLORS[selected.tag] || '#777' }}>{selected.tag}</span>}</div>
-      {selected.placeName && <PlaceCredit />}
-      <p>{prettyDate(selected.startDate)} – {prettyDate(effectiveEndDate(selected))} · {selected.members?.length || 0} members</p>
-      <Link className="btn primary" to={`/trip/${encodeURIComponent(selected.id)}`}>Open trip</Link>
+      <h2>{selected.trip.name}</h2>
+      <div className="explore-card-place"><span>{selected.place?.placeName || (selected.place ? 'Unnamed location' : 'No location set')}</span>
+        {selected.trip.tag && <span className="explore-tag" style={{ backgroundColor: TAG_COLORS[selected.trip.tag] || '#777' }}>{selected.trip.tag}</span>}</div>
+      {selected.place?.placeName && <PlaceCredit />}
+      <p>{prettyDate(selected.trip.startDate)} – {prettyDate(effectiveEndDate(selected.trip))} · {selected.trip.members?.length || 0} members</p>
+      <Link className="btn primary" to={`/trip/${encodeURIComponent(selected.trip.id)}`}>Open trip</Link>
     </div>}
   </main>;
 }

@@ -2,11 +2,26 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    function validPlace(place) {
+      return place == null || (place.point is latlng
+        && place.placeName is string && place.placeName.size() <= 100);
+    }
+    function validPlaces(places) {
+      let padded = places.concat([null, null, null, null, null, null, null, null, null, null,
+        null, null, null, null, null, null, null, null, null, null]);
+      return places is list && places.size() <= 20 && !places.hasAny([null])
+        && validPlace(padded[0]) && validPlace(padded[1]) && validPlace(padded[2]) && validPlace(padded[3])
+        && validPlace(padded[4]) && validPlace(padded[5]) && validPlace(padded[6]) && validPlace(padded[7])
+        && validPlace(padded[8]) && validPlace(padded[9]) && validPlace(padded[10]) && validPlace(padded[11])
+        && validPlace(padded[12]) && validPlace(padded[13]) && validPlace(padded[14]) && validPlace(padded[15])
+        && validPlace(padded[16]) && validPlace(padded[17]) && validPlace(padded[18]) && validPlace(padded[19]);
+    }
     function validTripLocation(data) {
       return (!data.keys().hasAny(['lat']) || data.lat == null || (data.lat is number && data.lat >= -90 && data.lat <= 90))
         && (!data.keys().hasAny(['lng']) || data.lng == null || (data.lng is number && data.lng >= -180 && data.lng <= 180))
         && (!data.keys().hasAny(['placeName']) || (data.placeName is string && data.placeName.size() <= 100))
-        && (!data.keys().hasAny(['tag']) || data.tag in ['', 'Hills', 'Beaches', 'Heritage', 'Food', 'Adventure', 'International']);
+        && (!data.keys().hasAny(['tag']) || data.tag in ['', 'Hills', 'Beaches', 'Heritage', 'Food', 'Adventure', 'International'])
+        && (!data.keys().hasAny(['locations']) || validPlaces(data.locations));
     }
     function tripDoc(tripId) { return get(/databases/$(database)/documents/trips/$(tripId)); }
     function active(data) { return data.get('deleted', false) == false; }
@@ -297,6 +312,8 @@ service cloud.firestore {
       allow list: if signedIn() && request.auth.uid in resource.data.memberUids;
       allow create: if signedIn()
         && request.resource.data.createdBy == request.auth.uid
+        && (!request.resource.data.keys().hasAny(['locations'])
+          || (request.resource.data.locations is list && request.resource.data.locations.size() == 0))
         && validTripLocation(request.resource.data)
         && request.resource.data.members is list
         && request.resource.data.members.size() <= 10
@@ -325,11 +342,11 @@ service cloud.firestore {
         (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'endDateAuto', 'budget', 'members', 'guestRemovalIndex',
-            'lat', 'lng', 'placeName', 'tag'
+            'lat', 'lng', 'placeName', 'tag', 'locations'
           ])
           && (owner(resource.data) || admin(resource.data))
           && (request.resource.data.members == resource.data.members || validGuestChanges(resource.data.members, request.resource.data.members))
-          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lat', 'lng', 'placeName', 'tag']) || validTripLocation(request.resource.data))
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lat', 'lng', 'placeName', 'tag', 'locations']) || validTripLocation(request.resource.data))
         )
         ||
         (

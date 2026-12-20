@@ -558,7 +558,7 @@ export default function Home() {
 
       <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canEdit} onClose={closeActions} title="Edit trip ✏️">
         {selectedTrip && canEdit && <Suspense fallback={<DialogFallback />}><TripForm
-          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '', ...(canManage ? Object.fromEntries(['lat', 'lng', 'placeName', 'tag'].filter((key) => key in selectedTrip).map((key) => [key, selectedTrip[key]])) : {}) }}
+          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '', ...(canManage ? Object.fromEntries(['lat', 'lng', 'placeName', 'tag', 'locations'].filter((key) => key in selectedTrip).map((key) => [key, selectedTrip[key]])) : {}) }}
           canEditLocation={canManage}
           submitLabel="Save changes" onSubmit={async (data) => {
             if (!canEditTrip(user, selectedTrip)) return toast('Your trip permissions have changed', 'err');

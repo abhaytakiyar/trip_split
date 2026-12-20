@@ -266,6 +266,8 @@ export async function reversePayment(tripId, paymentId, uid, reason = '') {
 }
 
 export async function createTrip(user, data, extraNames = []) {
+  validateLocation(data);
+  if (data.locations?.length) throw new Error('Add places after creating your trip.');
   const id = uid8() + uid8();
   const members = [demoMember(user), ...extraNames.filter(Boolean).map((name) => ({ id: uid8(), name, uid: null, photo: null, upi: '' }))];
   checkMemberLimit(members.length);
@@ -279,7 +281,7 @@ export async function updateTrip(tripId, data) {
   const trip = state.trips[tripId];
   if (!trip || trip.deleted || !trip.memberUids?.includes(DEMO_UID)) throw new Error('You are not a member of this trip');
   if (data.deleted) throw new Error('Only the owner can delete this trip');
-  if (['lat', 'lng', 'placeName', 'tag'].some((key) => key in data)) {
+  if (['lat', 'lng', 'placeName', 'tag', 'locations'].some((key) => key in data)) {
     if (tripIsReadOnly(trip) || !canManageTrip(tripRole(trip, DEMO_UID))) throw new Error('Only an owner or admin can edit trip locations.');
     validateLocation(data);
   }

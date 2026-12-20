@@ -7,11 +7,12 @@ import CoverCropper from './CoverCropper';
 import DatePicker from './DatePicker';
 import { CustomSelect } from './ui';
 import LocationPicker from '../explore/LocationPicker';
+import { tripLocations } from '../explore/geo';
 
 const EMOJIS = ['🏝️', '🏔️', '🏕️', '🌆', '🚗', '🏖️', '🗼', '🎉', '🛕', '🌋', '🚂', '🛳️', '🍻', '❄️'];
 
 export default function TripForm({ initial, withFriends, canEditLocation = false, onSubmit, submitLabel = 'Create trip' }) {
-  const [t, setT] = useState(() => initial || {
+  const [t, setT] = useState(() => initial ? { ...initial, ...('locations' in initial ? { locations: tripLocations(initial) } : {}) } : {
     name: '', emoji: '🏝️', theme: 0, currency: 'INR', startDate: todayISO(), endDate: '', endDateAuto: true, budget: ''
   });
   const [friends, setFriends] = useState([]);
