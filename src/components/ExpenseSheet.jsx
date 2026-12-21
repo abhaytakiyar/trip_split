@@ -7,10 +7,11 @@ import { exactSplitsMatch, validatePayerAmounts } from '../lib/payments';
 import { formatCurrencyInput } from '../lib/currencyInput';
 import { calendarDate } from '../lib/calendar';
 import { effectiveEndDate } from '../lib/tripDates';
+import { placeKey, tripLocations } from '../explore/geo';
 import CurrencyInput from './CurrencyInput';
 import DatePicker from './DatePicker';
 import TimePicker from './TimePicker';
-import { ActionConfirmation, Avatar, Sheet, useToast } from './ui';
+import { ActionConfirmation, Avatar, CustomSelect, Sheet, useToast } from './ui';
 
 export default function ExpenseSheet({ open, onClose, trip, me, uid, expense, preset, canDelete }) {
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -43,6 +44,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confi
   const [date, setDate] = useState(init.date || clampToday(trip));
   const [time, setTime] = useState(expense ? (expense.time || '') : (init.time || nowTime()));
   const [note, setNote] = useState(init.note || '');
+  const [place, setPlace] = useState(init.place || null);
   const [splitType, setSplitType] = useState(init.splitType || 'equal');
   const [splits, setSplits] = useState(() => init.splits && Object.keys(init.splits).length
     ? Object.fromEntries(Object.entries(init.splits).map(([k, v]) => [k, String(v)]))
@@ -104,7 +106,7 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confi
       data = {
         type, title: title.trim() || CATEGORIES[category].label, amount: amt,
         paidBy: contributions ? Object.keys(contributions)[0] : paidBy, date, time, category, note,
-        splitType, splits: cleanSplits, personal
+        splitType, splits: cleanSplits, personal, place
       };
       if (contributions || expense?.payerAmounts) data.payerAmounts = contributions;
       if (!expense) Object.assign(data, { source: 'manual', flagged: false, flagReasons: [] });
@@ -202,6 +204,17 @@ function ExpenseForm({ onClose, trip, me, uid, expense, preset, canDelete, confi
                 <DatePicker label="Date" value={date} onChange={setDate} required />
                 <TimePicker label="Time" value={time} onChange={setTime} />
               </div>
+              {(tripLocations(trip).length > 0 || place) && <CustomSelect label="Place (optional)" value={placeKey(place)}
+                options={[
+                  { value: '', label: 'No place' },
+                  ...tripLocations(trip).map((item) => ({ value: placeKey(item), label: item.placeName || 'Unnamed place' })),
+                  ...(place && !tripLocations(trip).some((item) => placeKey(item) === placeKey(place))
+                    ? [{ value: placeKey(place), label: `${place.placeName || 'Unnamed place'} (removed from trip)` }] : [])
+                ]}
+                onChange={(value) => {
+                  const item = tripLocations(trip).find((candidate) => placeKey(candidate) === value);
+                  setPlace(value ? item ? { lat: item.lat, lng: item.lng, placeName: item.placeName || '' } : place : null);
+                }} />}
               <input className="input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
             </>
           ) : (

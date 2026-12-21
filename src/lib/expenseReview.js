@@ -31,6 +31,7 @@ export function describeExpenseVersions(first, second, trip) {
       ['Date', expense.date || 'Not specified'],
       ['Time', expense.time ? prettyTime(expense.time) : 'Not specified'],
       ['Category', CATEGORIES[expense.category]?.label || 'Not specified'],
+      ['Place', expense.place ? expense.place.placeName || 'Unnamed place' : 'Not specified'],
       ['Split method', ({ equal: 'Equal', exact: 'Exact amounts', shares: 'Shares' })[splitType] || 'Not specified'],
       ['Split between', splits.length ? splits.map(([id, value]) => `${memberName(id)}${splitType === 'exact' ? `: ${amount(value)}` : splitType === 'shares' ? `: ${value} ${Number(value) === 1 ? 'share' : 'shares'}` : ''}`).join(', ') : 'Not specified'],
       ['Note', expense.note || 'None'],

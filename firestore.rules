@@ -124,13 +124,40 @@ service cloud.firestore {
       return v[0] + v[1] + v[2] + v[3] + v[4] + v[5] + v[6] + v[7] + v[8] + v[9];
     }
     function validSlot(id, paid, split) {
-      return paid is int && paid >= 0 && split is int && split >= 0
-        && (id != '' || paid + split == 0);
+      return paid is int && split is int
+        && (id == '' ? paid == 0 && split == 0 : paid >= 0 && split >= 0);
+    }
+    function validPlaceSnapshot(place) {
+      return place is map && place.keys().size() == 3
+          && place.lat is number && place.lat >= -90 && place.lat <= 90
+          && place.lng is number && place.lng >= -180 && place.lng <= 180
+          && place.placeName is string && place.placeName.size() <= 100;
+    }
+    function validItineraryStop(place) {
+      return place is map && place.keys().size() == 2 && place.point is latlng
+        && place.placeName is string && place.placeName.size() <= 100;
+    }
+    function validItineraryStops(stops) {
+      let padded = stops.concat([null, null, null, null, null, null, null, null, null, null,
+        null, null, null, null, null, null, null, null, null, null]);
+      return stops is list && stops.size() <= 20 && !stops.hasAny([null])
+        && (padded[0] == null || validItineraryStop(padded[0])) && (padded[1] == null || validItineraryStop(padded[1]))
+        && (padded[2] == null || validItineraryStop(padded[2])) && (padded[3] == null || validItineraryStop(padded[3]))
+        && (padded[4] == null || validItineraryStop(padded[4])) && (padded[5] == null || validItineraryStop(padded[5]))
+        && (padded[6] == null || validItineraryStop(padded[6])) && (padded[7] == null || validItineraryStop(padded[7]))
+        && (padded[8] == null || validItineraryStop(padded[8])) && (padded[9] == null || validItineraryStop(padded[9]))
+        && (padded[10] == null || validItineraryStop(padded[10])) && (padded[11] == null || validItineraryStop(padded[11]))
+        && (padded[12] == null || validItineraryStop(padded[12])) && (padded[13] == null || validItineraryStop(padded[13]))
+        && (padded[14] == null || validItineraryStop(padded[14])) && (padded[15] == null || validItineraryStop(padded[15]))
+        && (padded[16] == null || validItineraryStop(padded[16])) && (padded[17] == null || validItineraryStop(padded[17]))
+        && (padded[18] == null || validItineraryStop(padded[18])) && (padded[19] == null || validItineraryStop(padded[19]));
     }
     function validExpensePresentation(data) {
       let reasons = data.get('flagReasons', []);
+      let place = data.get('place', null);
       return data.get('title', '') is string && data.get('date', '') is string
-        && reasons is list && (reasons.size() == 0 || reasons[0] is string);
+        && reasons is list && (reasons.size() == 0 || reasons[0] is string)
+        && (place == null || validPlaceSnapshot(place));
     }
     function validFinancials(data, members) {
       let ids = data.financialIds;
@@ -556,6 +583,16 @@ service cloud.firestore {
         allow delete: if false;
       }
 
+      match /itinerary/{day} {
+        allow read: if isMember(tripId);
+        allow create, update: if canWriteExpense(tripId)
+          && day.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && request.resource.data.keys().hasOnly(['stops'])
+          && request.resource.data.keys().hasAll(['stops'])
+          && validItineraryStops(request.resource.data.stops);
+        allow delete: if false;
+      }
+
       match /expenses/{expenseId} {
         allow read: if isMember(tripId);
         allow create: if canWriteExpense(tripId)
@@ -582,7 +619,7 @@ service cloud.firestore {
           && (
             request.resource.data.diff(resource.data).affectedKeys().hasOnly([
               'title', 'amount', 'paidBy', 'payerAmounts', 'to', 'date', 'time', 'category', 'splits',
-              'note', 'splitType', 'personal', 'flagged', 'flagReasons', 'lastDraftId', 'financialProof',
+              'note', 'splitType', 'personal', 'flagged', 'flagReasons', 'place', 'lastDraftId', 'financialProof',
               'amountCents', 'financialVersion', 'financialSlots', 'financialIds', 'paidCents', 'splitValues', 'payerIndex'
             ])
             && validExpensePresentation(request.resource.data)

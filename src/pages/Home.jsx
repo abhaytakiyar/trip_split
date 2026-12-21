@@ -1,6 +1,6 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell, Users, Check, Camera, Map } from 'lucide-react';
+import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2, Bell, Users, Check, Camera, Map, Search, Info } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchTripActivity } from '../lib/db';
 import { tripBg, prettyDate, daysBetween, todayISO, haptic, money, TRIP_CARD_HEIGHT } from '../lib/format';
@@ -8,7 +8,7 @@ import { canManageTrip, canEditTrip, tripIsReadOnly, tripRole } from '../lib/per
 import { balanceNoticeKey, loadViewedBalances, saveViewedBalance, tripAttention } from '../lib/tripAttention';
 import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus, unreadActivity } from '../lib/tripActivity';
 import { cameraQrErrorMessage, inviteCodeFromQrPayload, shareTripInvite } from '../lib/shareTrip';
-import { ActionConfirmation, Sheet, Empty, useToast, Avatar, ThemeToggle, VersionTag, AppFooter } from '../components/ui';
+import { ActionConfirmation, Sheet, Empty, useToast, Avatar, ThemeToggle, VersionTag, ReleaseNotesSheet, APP_VERSION, AppFooter } from '../components/ui';
 import { useExpenseDrafts } from '../components/ExpenseSync';
 import { effectiveEndDate } from '../lib/tripDates';
 
@@ -51,7 +51,7 @@ function activityTime(item) {
   return typeof ms === 'number' && Number.isFinite(ms) ? ms : 0;
 }
 
-function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
+function TripCard({ trip, index, onActions, onSummary, viewedBalances, hidden }) {
   const { user, demo } = useAuth();
   const drafts = useExpenseDrafts();
   const cardRef = useRef(null);
@@ -162,7 +162,7 @@ function TripCard({ trip, index, onActions, onSummary, viewedBalances }) {
   </div>;
 
   return (
-    <div ref={cardRef} className={`trip-card ${trip.cover ? 'has-cover' : ''}`} style={{ height: TRIP_CARD_HEIGHT, background: tripBg(trip, { lightCoverOverlay: true }), backgroundClip: 'padding-box', animationDelay: `${index * 60}ms` }}>
+    <div ref={cardRef} hidden={hidden} className={`trip-card ${trip.cover ? 'has-cover' : ''}`} style={{ height: TRIP_CARD_HEIGHT, background: tripBg(trip, { lightCoverOverlay: true }), backgroundClip: 'padding-box', animationDelay: `${index * 60}ms` }}>
       <Link to={`/trip/${trip.id}`} className="trip-card-link"
         onContextMenu={(event) => event.preventDefault()}
         onPointerDown={startPress} onPointerMove={movePress} onPointerUp={endPress} onPointerCancel={endPress}
@@ -202,6 +202,7 @@ export default function Home() {
   const nav = useNavigate();
   const toast = useToast();
   const [trips, setTrips] = useState(null);
+  const [tripSearch, setTripSearch] = useState('');
   const [sheet, setSheet] = useState(null);
   const [code, setCode] = useState('');
   const [qrScanning, setQrScanning] = useState(false);
@@ -220,7 +221,13 @@ export default function Home() {
   const actionTrigger = useRef(null);
   const profileTrigger = useRef(null);
   const bellTrigger = useRef(null);
+  const moreTrigger = useRef(null);
   const signOutTrigger = useRef(null);
+  const headerRef = useRef(null);
+  const nameRef = useRef(null);
+  const controlsRef = useRef(null);
+  const controlWidths = useRef([]);
+  const [compactHeader, setCompactHeader] = useState(false);
   const openingTouch = useRef(false);
   const restartQrScanner = () => {
     setQrError('');
@@ -374,8 +381,33 @@ export default function Home() {
 
   const hour = new Date().getHours();
   const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
-  const first = (user.displayName || user.email || '').split(/[\s@]/)[0];
+  const name = user.displayName?.trim() || user.email?.split('@')[0] || 'Traveller';
+  const firstName = name.split(/\s+/, 1)[0];
+  useLayoutEffect(() => {
+    const header = headerRef.current;
+    if (!header) return undefined;
+    const measure = () => {
+      const controls = [...controlsRef.current.children].filter((control) => !control.classList.contains('header-more'));
+      controls.forEach((control, index) => {
+        const width = control.getBoundingClientRect().width;
+        if (width) controlWidths.current[index] = width;
+      });
+      const controlsWidth = controlWidths.current.reduce((sum, width) => sum + width, 0) + 4 * (controls.length - 1);
+      const range = document.createRange();
+      range.selectNodeContents(nameRef.current);
+      // Hide secondary controls only when the full toolbar cannot sit beside the first name.
+      setCompactHeader(range.getBoundingClientRect().width + 6 + controlsWidth > header.clientWidth);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [firstName]);
   const activeTrips = trips || [];
+  const tripQuery = tripSearch.trim().toLowerCase();
+  const matchingTripIds = tripQuery
+    ? new Set(activeTrips.filter((trip) => trip.name.toLowerCase().includes(tripQuery)).map((trip) => trip.id))
+    : null;
   const activities = activeTrips.flatMap((trip) => (summaries[trip.id]?.activity || []).map((item) => ({ ...item, trip })))
     .sort((a, b) => activityTime(b) - activityTime(a));
   const unread = unreadActivity(activities, seen);
@@ -415,24 +447,28 @@ export default function Home() {
 
   return (
     <div className="page home">
-      <header className="top">
-        <div>
+      <header ref={headerRef} className={`home-header${compactHeader ? ' compact' : ''}`}>
+        <div className="home-header-greeting">
           <p className="muted small">{greet},</p>
-          <h1 className="hello">{first}</h1>
-          <span className="hello-wave" aria-hidden="true">👋</span>
-          <button ref={profileTrigger} type="button" className="link small profile-link" onClick={() => setSheet('profile')}>
-            <Avatar member={{ id: user.uid, name: first || 'Traveller', photo: user.photoURL }} size={28} />
-            <span>View profile</span>
-          </button>
+          <h1 ref={nameRef} className="hello">
+            {firstName}{' '}<span className="hello-wave" aria-hidden="true">👋</span>
+          </h1>
         </div>
-        <div className="row gap">
+        <div ref={controlsRef} className="home-header-controls">
           <VersionTag />
           <ThemeToggle />
           <button ref={bellTrigger} className="icon-btn notification-bell" type="button" aria-label={`Notifications, ${pendingCount} pending categories, ${unread.length} unread activity`} aria-haspopup="dialog" onClick={() => setSheet('notifications')}>
             <Bell size={20} />{(pendingCount > 0 || unread.length > 0) && <span className="notification-dot" />}
           </button>
+          <button ref={moreTrigger} type="button" className="icon-btn notification-bell header-more" aria-label={`More options${pendingCount > 0 || unread.length > 0 ? ', notifications need attention' : ''}`} aria-haspopup="dialog" aria-expanded={sheet === 'more'} onClick={() => setSheet('more')}>
+            <MoreHorizontal size={20} />{(pendingCount > 0 || unread.length > 0) && <span className="notification-dot" />}
+          </button>
           <button ref={signOutTrigger} type="button" className="icon-btn" onClick={() => setSheet('signOut')} aria-label="Sign out" aria-haspopup="dialog" aria-expanded={sheet === 'signOut'}><LogOut size={20} /></button>
         </div>
+        <button ref={profileTrigger} type="button" className="link small profile-link" onClick={() => setSheet('profile')}>
+          <Avatar member={{ id: user.uid, name, photo: user.photoURL }} size={28} />
+          <span>View profile</span>
+        </button>
       </header>
 
       <div className="quick-row">
@@ -449,15 +485,25 @@ export default function Home() {
       <Link className="btn ghost block explore-entry" to="/explore"><Map size={17} /> Explore map</Link>
       <div className="section-heading">
         <h2 className="section-title">Your trips</h2>
-        <span>{activeTrips.length} {activeTrips.length === 1 ? 'trip' : 'trips'}</span>
+        <span role="status">{matchingTripIds ? `${matchingTripIds.size} of ${activeTrips.length} trips` : `${activeTrips.length} ${activeTrips.length === 1 ? 'trip' : 'trips'}`}</span>
       </div>
+      {activeTrips.length > 0 && (
+        <div className="input-icon trip-search">
+          <Search size={17} aria-hidden="true" />
+          <input className="input" type="search" aria-label="Search trips by name" placeholder="Search trips"
+            value={tripSearch} onChange={(event) => setTripSearch(event.target.value)} />
+        </div>
+      )}
       {trips === null && <div className="skeleton-list" role="status" aria-label="Loading trips"><div /><div /></div>}
       {trips?.length === 0 && (
         <Empty emoji="🧳" title="No trips yet" text="Create a trip and invite your crew, or join one with a code."
           action={<button className="btn primary" onClick={() => setSheet('new')}><Plus size={18} /> Start a trip</button>} />
       )}
+      {activeTrips.length > 0 && matchingTripIds?.size === 0 && (
+        <Empty emoji="🔍" title="No matching trips" text="Try a different trip name or clear your search." />
+      )}
       <div className="trip-list">
-        {trips?.map((trip, i) => <TripCard key={trip.id} trip={trip} index={i} onActions={openActions} onSummary={onSummary} viewedBalances={viewedBalances} />)}
+        {activeTrips.map((trip, i) => <TripCard key={trip.id} trip={trip} index={i} onActions={openActions} onSummary={onSummary} viewedBalances={viewedBalances} hidden={matchingTripIds !== null && !matchingTripIds.has(trip.id)} />)}
       </div>
 
       <AppFooter />
@@ -473,7 +519,19 @@ export default function Home() {
           confirmLabel="Sign out" busy={signingOut} onConfirm={confirmSignOut} onCancel={closeSignOut} destructive={false} />
       </Sheet>
 
-      <Sheet open={sheet === 'notifications'} onClose={() => { setSheet(null); bellTrigger.current?.focus(); }} title="Notifications" tall autoFocusClose>
+      <Sheet open={sheet === 'more'} onClose={() => { setSheet(null); moreTrigger.current?.focus(); }} title="More" autoFocusClose>
+        <div className="stack">
+          <button type="button" className="btn ghost block header-menu-item" onClick={() => setSheet('notifications')}>
+            <Bell size={18} /> Notifications{(pendingCount > 0 || unread.length > 0) && <><span className="visually-hidden">, needs attention</span><span className="header-more-dot" aria-hidden="true" /></>}
+          </button>
+          <button type="button" className="btn ghost block header-menu-item" onClick={() => setSheet('releaseNotes')}>
+            <Info size={18} /> Release notes ({APP_VERSION})
+          </button>
+        </div>
+      </Sheet>
+      <ReleaseNotesSheet open={sheet === 'releaseNotes'} onClose={() => { setSheet(null); moreTrigger.current?.focus(); }} />
+
+      <Sheet open={sheet === 'notifications'} onClose={() => { setSheet(null); (compactHeader ? moreTrigger : bellTrigger).current?.focus(); }} title="Notifications" tall autoFocusClose>
         <div className="notifications">
           <div className="notification-heading">
             <h4>Action required</h4>

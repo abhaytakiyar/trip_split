@@ -40,6 +40,8 @@ test('expense comparison detects financial changes but ignores metadata and obje
   const first = { title: 'Lunch', amount: 25, splits: { a: 10, b: 15 }, createdAt: 1 };
   assert.equal(sameExpense(first, { ...first, splits: { b: 15, a: 10 }, createdAt: 2 }), true);
   assert.equal(sameExpense(first, { ...first, amount: 26 }), false);
+  assert.equal(sameExpense(first, { ...first, place: { lat: 0, lng: 0, placeName: 'Cafe' } }), false);
+  assert.equal(sameExpense({ ...first, place: null }, first), true);
   assert.equal(sameExpense(first, null), false);
   assert.equal(expenseSnapshot(null), null);
 });

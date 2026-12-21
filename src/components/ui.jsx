@@ -140,6 +140,17 @@ export function ReleaseHistory({ releases = RELEASE_NOTES }) {
   );
 }
 
+export function ReleaseNotesSheet({ open, onClose }) {
+  return (
+    <Sheet open={open} onClose={onClose} title="Release notes" autoFocusClose>
+      <div className="stack release-notes">
+        <ReleaseHistory />
+        <FeedbackForm />
+      </div>
+    </Sheet>
+  );
+}
+
 export function VersionTag() {
   const [open, setOpen] = useState(false);
   const trigger = useRef(null);
@@ -150,12 +161,7 @@ export function VersionTag() {
         aria-label={`Release notes for TripSplit ${APP_VERSION}`} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>
         {APP_VERSION}
       </button>
-      <Sheet open={open} onClose={close} title="Release notes" autoFocusClose>
-        <div className="stack release-notes">
-          <ReleaseHistory />
-          <FeedbackForm />
-        </div>
-      </Sheet>
+      <ReleaseNotesSheet open={open} onClose={close} />
     </>
   );
 }

@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { confirmedSettlements, exactSplitsMatch, validatePayerAmounts, paymentsOf } from './payments.js';
-import { computeBalances, expenseSettlementProgress, shareOf, trackedExpenseTotal, filterAndSortSplurges } from './balances.js';
+import { computeBalances, expenseSettlementProgress, shareOf, trackedExpenseTotal, filterAndSortSplurges, unavailableSettlementRecipients } from './balances.js';
 
 const members = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
 
@@ -113,4 +113,35 @@ test('expense settlement progress marks fully paid and non-shared expenses corre
   assert.deepEqual(expenseSettlementProgress(tripMembers, { ...expense, personal: true }, full), {
     originalCents: 0, settledCents: 0, remainingCents: 0, pendingCents: 0, remainingDebts: [], availableDebts: [], status: 'not_applicable'
   });
+});
+
+test('shows each unavailable recipient once across the visible unsettled expenses', () => {
+  const tripMembers = [
+    { id: 'me', uid: 'user-me' }, { id: 'guest' }, { id: 'other-guest' },
+    { id: 'active', uid: 'user-active' }, { id: 'left', uid: 'user-left' }, { id: 'not-mine' }
+  ];
+  const byId = Object.fromEntries(tripMembers.map((member) => [member.id, member]));
+  const expense = (id, paidBy) => ({ id, type: 'expense', amount: 20, paidBy, splitType: 'equal', splits: { me: 1, [paidBy]: 1 } });
+  const expenses = [
+    expense('one', 'guest'), expense('two', 'guest'), expense('three', 'other-guest'),
+    expense('four', 'active'), expense('five', 'left'),
+    { id: 'six', type: 'expense', amount: 20, paidBy: 'not-mine', splitType: 'equal', splits: { active: 1, 'not-mine': 1 } }
+  ];
+  const progress = expenses.map((item) => expenseSettlementProgress(tripMembers, item));
+  assert.deepEqual(unavailableSettlementRecipients(progress, byId, ['user-me', 'user-active'], 'me').map((member) => member.id), ['guest', 'other-guest', 'left']);
+  assert.deepEqual(unavailableSettlementRecipients(progress.slice(3, 4), byId, ['user-me', 'user-active'], 'me'), []);
+  assert.deepEqual(unavailableSettlementRecipients(progress, byId, ['user-me', 'user-active'], null), []);
+  byId.guest = { ...byId.guest, uid: 'user-guest' };
+  assert.deepEqual(unavailableSettlementRecipients(progress, byId, ['user-me', 'user-active', 'user-guest'], 'me').map((member) => member.id), ['other-guest', 'left']);
+});
+
+test('does not warn for an expense covered by a pending or confirmed settlement', () => {
+  const tripMembers = [{ id: 'me', uid: 'user-me' }, { id: 'guest' }];
+  const byId = Object.fromEntries(tripMembers.map((member) => [member.id, member]));
+  const expense = { id: 'meal', type: 'expense', amount: 20, paidBy: 'guest', splitType: 'equal', splits: { me: 1, guest: 1 } };
+  for (const status of ['pending', 'confirmed']) {
+    const payments = [{ id: 'p', kind: 'expense_settlement', expenseId: 'meal', paidBy: 'me', to: 'guest', amountCents: 1000, status }];
+    const progress = expenseSettlementProgress(tripMembers, expense, payments);
+    assert.deepEqual(unavailableSettlementRecipients([progress], byId, ['user-me'], 'me'), []);
+  }
 });

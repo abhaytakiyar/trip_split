@@ -3,7 +3,7 @@ const STORE = 'operations';
 const SIGNAL = 'tripsplit-expense-drafts-changed';
 const FIELDS = [
   'type', 'title', 'amount', 'paidBy', 'payerAmounts', 'to', 'date', 'time', 'category',
-  'splits', 'note', 'splitType', 'personal', 'flagged', 'flagReasons', 'deleted', 'createdBy'
+  'splits', 'note', 'splitType', 'personal', 'flagged', 'flagReasons', 'deleted', 'createdBy', 'place'
 ];
 
 function stable(value) {

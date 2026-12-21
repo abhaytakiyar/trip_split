@@ -9,6 +9,7 @@ import { expenseSettlementProgress } from './balances';
 import { todayISO } from './format';
 import { tripChangeTypes } from './tripActivity';
 import { reassignGuestTransaction } from './guestReassignment';
+import { validateItineraryDay } from '../explore/itinerary';
 
 export { meAsMember, uid8, DEMO_UID };
 
@@ -157,6 +158,19 @@ export const watchTrip = (tripId, cb) => subscribe(() => cb(state.trips[tripId] 
 export const watchExpenses = (tripId, cb) => subscribe(() =>
   cb(Object.values(state.expenses[tripId] || {}).filter((e) => !e.deleted).map(clone)
     .sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || 0) - (a.createdAt || 0))));
+
+export const watchItinerary = (tripId, cb) => subscribe(() => cb(clone(state.itinerary?.[tripId] || {})));
+export async function updateItineraryDay(tripId, date, before, stops) {
+  const trip = state.trips[tripId];
+  if (!tripRole(trip, DEMO_UID) || tripIsReadOnly(trip)) throw new Error('You are no longer able to edit this itinerary.');
+  validateItineraryDay(date, stops);
+  const current = state.itinerary?.[tripId]?.[date] || [];
+  if (JSON.stringify(current) !== JSON.stringify(before)) throw new Error('This day changed. Review the latest itinerary and try again.');
+  state.itinerary ||= {};
+  state.itinerary[tripId] ||= {};
+  state.itinerary[tripId][date] = clone(stops);
+  commit();
+}
 
 export const watchPayments = (tripId, cb) => subscribe(() => cb(Object.values(state.payments?.[tripId] || {}).map(clone)));
 

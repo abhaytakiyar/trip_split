@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { demoLocations, hasLocation, mapPreviewPadding, placeSearchResults, searchTrips, tripFeatures, tripLocations, tripPlaceEntries, validateLocation } from './geo.js';
+import { demoLocations, hasLocation, mapPreviewPadding, placeExpenseSummary, placeSearchResults, searchTrips, tripFeatures, tripLocations, tripPlaceEntries, validateLocation } from './geo.js';
 import { dismissMapHint, mapStateKey, readMapHint, readMapState, saveMapState } from './persist.js';
 
 test('keeps the selected map center between the filters and trip preview', () => {
@@ -89,6 +89,18 @@ test('reads place suggestions with valid names and coordinates', () => {
   assert.throws(() => placeSearchResults({}), /Invalid place search response/);
 });
 
+test('summarizes only expenses linked to the exact place, including personal and draft entries', () => {
+  const place = { lat: 0, lng: 1, placeName: 'Beach' };
+  const entries = [
+    { type: 'expense', amount: 0.1, place },
+    { type: 'expense', amount: 0.2, place: { ...place }, personal: true, pendingSync: true },
+    { type: 'expense', amount: 5, place: { ...place, placeName: 'Old name' } },
+    { type: 'settlement', amount: 10, place },
+    { type: 'expense', amount: 20 }
+  ];
+  assert.deepEqual(placeExpenseSummary(entries, place), { count: 2, total: 0.3 });
+  assert.deepEqual(placeExpenseSummary(entries, { ...place, lng: 2 }), { count: 0, total: 0 });
+});
 test('map preferences are per account, validated and tolerate storage failures', () => {
   const entries = new Map();
   const storage = () => ({ getItem: (key) => entries.get(key), setItem: (key, value) => entries.set(key, value) });

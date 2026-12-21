@@ -2,7 +2,7 @@ import { strict as assert } from 'node:assert';
 import { after, test } from 'node:test';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
-import { connectFirestoreEmulator, deleteDoc, doc, getDoc, getFirestore, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
+import { connectFirestoreEmulator, deleteDoc, doc, GeoPoint, getDoc, getFirestore, serverTimestamp, setDoc, updateDoc, writeBatch } from 'firebase/firestore';
 import { decodeExpense, encodeExpense } from '../src/lib/financialProof.js';
 
 if (!process.env.FIRESTORE_EMULATOR_HOST || !process.env.FIREBASE_AUTH_EMULATOR_HOST) throw new Error('Run only with the Firestore and Auth emulators.');
@@ -30,6 +30,10 @@ test('financial validation enforces member IDs, cents, payer totals and exact sp
     date: '2026-12-13', flagged: true, flagReasons: ['Subscription'] });
   const ref = doc(db, 'trips', tripId, 'expenses', 'valid');
   await setDoc(ref, base);
+  const place = { lat: 15.4, lng: 73.8, placeName: 'Goa' };
+  await setDoc(doc(db, 'trips', tripId, 'expenses', 'with-place'), { ...base, place });
+  await updateDoc(ref, { title: 'Updated with place', place });
+  await setDoc(doc(db, 'trips', tripId, 'itinerary', '2026-12-13'), { stops: Array(20).fill({ point: new GeoPoint(15.4, 73.8), placeName: 'Goa' }) });
   await updateDoc(ref, { title: 'Updated' });
   await assert.rejects(updateDoc(ref, { amount: 0.11 }), { code: 'permission-denied' });
   await assert.rejects(setDoc(doc(db, 'trips', tripId, 'expenses', 'bad-split'), {
@@ -153,6 +157,20 @@ test('active members can edit others’ expenses without gaining delete or nonme
     await setDoc(memberRef, encodeExpense({
       ...current, amount: 11, splits: { owner: 6, member: 5 }, lastDraftId: 'member-edit'
     }));
+    const place = { lat: 15.4, lng: 73.8, placeName: 'Goa' };
+    await updateDoc(memberRef, { place });
+    await assert.rejects(updateDoc(memberRef, { place: { ...place, lat: 91 } }), { code: 'permission-denied' });
+    await assert.rejects(updateDoc(memberRef, { place: { ...place, other: true } }), { code: 'permission-denied' });
+    await updateDoc(memberRef, { place: null });
+    const itineraryRef = doc(memberDb, 'trips', tripId, 'itinerary', '2026-12-13');
+    const stop = { point: new GeoPoint(place.lat, place.lng), placeName: place.placeName };
+    await setDoc(itineraryRef, { stops: [stop] });
+    await setDoc(itineraryRef, { stops: [stop, { point: new GeoPoint(0, 0), placeName: '' }] });
+    await assert.rejects(setDoc(itineraryRef, { stops: [{ ...stop, point: 'invalid' }] }), { code: 'permission-denied' });
+    await assert.rejects(setDoc(itineraryRef, { stops: Array(21).fill(stop) }), { code: 'permission-denied' });
+    await assert.rejects(setDoc(doc(memberDb, 'trips', tripId, 'itinerary', 'invalid'), { stops: [stop] }), { code: 'permission-denied' });
+    await assert.rejects(getDoc(doc(outsiderDb, 'trips', tripId, 'itinerary', '2026-12-13')), { code: 'permission-denied' });
+    await assert.rejects(setDoc(doc(outsiderDb, 'trips', tripId, 'itinerary', '2026-12-13'), { stops: [] }), { code: 'permission-denied' });
     await assert.rejects(updateDoc(memberRef, { amount: 12 }), { code: 'permission-denied' });
     await assert.rejects(updateDoc(memberRef, { createdBy: member.uid }), { code: 'permission-denied' });
     await assert.rejects(updateDoc(memberRef, { deleted: true, deletedAt: serverTimestamp(), deletedBy: member.uid }), { code: 'permission-denied' });
@@ -178,6 +196,7 @@ test('active members can edit others’ expenses without gaining delete or nonme
     remove.set(doc(db, 'trips', tripId, 'activity', 'removed'), { type: 'member_removed', actorUid: owner.uid, createdAt: serverTimestamp() });
     await remove.commit();
     await assert.rejects(updateDoc(legacyMember, { title: 'Removed member edit' }), { code: 'permission-denied' });
+    await assert.rejects(setDoc(itineraryRef, { stops: [] }), { code: 'permission-denied' });
     await assert.rejects(getDoc(activityRef), { code: 'permission-denied' });
   } finally {
     await Promise.all([deleteApp(memberApp), deleteApp(outsiderApp)]);

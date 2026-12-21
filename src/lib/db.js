@@ -8,6 +8,8 @@ export const { uid8, meAsMember } = remote;
 export const watchMyTrips = (...a) => impl.watchMyTrips(...a);
 export const watchTrip = (...a) => impl.watchTrip(...a);
 export const watchExpenses = (...a) => impl.watchExpenses(...a);
+export const watchItinerary = (...a) => impl.watchItinerary(...a);
+export const updateItineraryDay = (...a) => impl.updateItineraryDay(...a);
 export const watchPayments = (...a) => impl.watchPayments(...a);
 export const watchTripActivity = (...a) => impl.watchTripActivity(...a);
 export const recordPayment = (...a) => impl.recordPayment(...a);

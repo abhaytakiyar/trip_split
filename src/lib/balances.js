@@ -101,6 +101,20 @@ export function expenseSettlementProgress(members, expense, payments = []) {
   };
 }
 
+export function unavailableSettlementRecipients(progresses, membersById, memberUids, viewerId) {
+  if (!viewerId) return [];
+  const recipients = new Map();
+  for (const progress of progresses) {
+    for (const debt of progress?.availableDebts || []) {
+      const member = membersById[debt.to];
+      if (debt.from === viewerId && member && (!member.uid || !memberUids.includes(member.uid))) {
+        recipients.set(debt.to, member);
+      }
+    }
+  }
+  return [...recipients.values()];
+}
+
 /** Greedy minimal cash-flow: fewest transfers to settle everyone. */
 export function simplifyDebts(net) {
   const cred = [], debt = [];

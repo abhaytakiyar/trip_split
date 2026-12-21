@@ -16,6 +16,16 @@ function validCoordinates(place) {
     && typeof place.lng === 'number' && Number.isFinite(place.lng) && place.lng >= -180 && place.lng <= 180;
 }
 
+export function placeKey(place) {
+  return place ? JSON.stringify([place.lat, place.lng, place.placeName || '']) : '';
+}
+
+export function placeExpenseSummary(expenses, place) {
+  const key = placeKey(place);
+  const matching = expenses.filter((expense) => expense.type !== 'settlement' && expense.place && placeKey(expense.place) === key);
+  return { count: matching.length, total: matching.reduce((sum, expense) => sum + Math.round(Number(expense.amount) * 100), 0) / 100 };
+}
+
 export function tripLocations(trip) {
   if ('locations' in trip) return Array.isArray(trip.locations) ? trip.locations.map((place) => place?.point
     ? { lat: place.point.latitude, lng: place.point.longitude, placeName: place.placeName }

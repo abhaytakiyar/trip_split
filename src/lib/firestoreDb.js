@@ -1,6 +1,6 @@
 import {
   collection, doc, getDoc, getDocs, getDocsFromServer, setDoc, updateDoc, onSnapshot, orderBy, query,
-  serverTimestamp, where, runTransaction, arrayUnion, writeBatch, limit, deleteField
+  serverTimestamp, where, runTransaction, arrayUnion, writeBatch, limit, deleteField, GeoPoint
 } from 'firebase/firestore';
 import { auth, db } from '../firebase';
 import { canManageTrip, checkMemberLimit, tripIsReadOnly, tripRole } from './permissions';
@@ -16,6 +16,7 @@ import { reassignGuestTransaction } from './guestReassignment';
 import { applyJoinRequestMember } from './joinRequest';
 import { tripLocations, validateLocation } from '../explore/geo';
 import { encodeTripLocations } from './firestoreLocations';
+import { validateItineraryDay } from '../explore/itinerary';
 
 export const uid8 = () => Math.random().toString(36).slice(2, 10);
 
@@ -117,6 +118,30 @@ export function watchExpenses(tripId, cb, onError) {
     catch (error) { onError(error); return; }
     cb(expenses);
   }, onError);
+}
+export function watchItinerary(tripId, cb, onError) {
+  return onSnapshot(collection(db, 'trips', tripId, 'itinerary'), (snapshot) => {
+    let days;
+    try { days = Object.fromEntries(snapshot.docs.map((entry) => [entry.id, decodeItineraryStops(entry.id, entry.data().stops)])); }
+    catch (error) { onError(error); return; }
+    cb(days);
+  }, onError);
+}
+function decodeItineraryStops(date, stored) {
+  if (!Array.isArray(stored)) throw new Error('Invalid stored itinerary.');
+  const stops = stored.map((item) => ({ lat: item.point?.latitude, lng: item.point?.longitude, placeName: item.placeName }));
+  validateItineraryDay(date, stops);
+  return stops;
+}
+export async function updateItineraryDay(tripId, date, before, stops) {
+  validateItineraryDay(date, stops);
+  const ref = doc(db, 'trips', tripId, 'itinerary', date);
+  await runTransaction(db, async (tx) => {
+    const snapshot = await tx.get(ref);
+    const current = snapshot.exists() ? decodeItineraryStops(date, snapshot.data().stops) : [];
+    if (JSON.stringify(current) !== JSON.stringify(before)) throw new Error('This day changed. Review the latest itinerary and try again.');
+    tx.set(ref, { stops: stops.map((place) => ({ point: new GeoPoint(place.lat, place.lng), placeName: place.placeName })) });
+  });
 }
 export function watchPayments(tripId, cb, onError) {
   return onSnapshot(collection(db, 'trips', tripId, 'payments'), (snapshot) => cb(snapshot.docs.map((entry) => ({ id: entry.id, ...entry.data() }))), onError);
