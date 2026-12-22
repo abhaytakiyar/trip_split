@@ -779,7 +779,7 @@ export default function Trip() {
               endDate: trip.endDateAuto ? "" : trip.endDate,
               endDateAuto: trip.endDateAuto,
               budget: trip.budget || "",
-              ...(canManage
+              ...(canEdit && !readOnly
                 ? Object.fromEntries(
                   ["lat", "lng", "placeName", "tag", "locations"]
                     .filter((key) => key in trip)
@@ -787,7 +787,7 @@ export default function Trip() {
                 )
                 : {}),
             }}
-            canEditLocation={canManage}
+            canEditLocation={canEdit && !readOnly}
             submitLabel="Save changes"
             onSubmit={async (data) => {
               if (!canEdit)

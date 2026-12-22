@@ -296,7 +296,7 @@ export async function updateTrip(tripId, data) {
   if (!trip || trip.deleted || !trip.memberUids?.includes(DEMO_UID)) throw new Error('You are not a member of this trip');
   if (data.deleted) throw new Error('Only the owner can delete this trip');
   if (['lat', 'lng', 'placeName', 'tag', 'locations'].some((key) => key in data)) {
-    if (tripIsReadOnly(trip) || !canManageTrip(tripRole(trip, DEMO_UID))) throw new Error('Only an owner or admin can edit trip locations.');
+    if (tripIsReadOnly(trip) || !tripRole(trip, DEMO_UID)) throw new Error('Only trip members can edit trip locations.');
     validateLocation(data);
   }
   tripChangeTypes(trip, data).forEach((type) => addActivity(tripId, type));

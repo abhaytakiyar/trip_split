@@ -378,10 +378,12 @@ service cloud.firestore {
         ||
         (
           request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'endDateAuto', 'budget'
+            'name', 'emoji', 'theme', 'cover', 'currency', 'startDate', 'endDate', 'endDateAuto', 'budget',
+            'lat', 'lng', 'placeName', 'tag', 'locations'
           ])
           && active(resource.data)
           && request.auth.uid in resource.data.memberUids
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['lat', 'lng', 'placeName', 'tag', 'locations']) || validTripLocation(request.resource.data))
         )
         ||
         (

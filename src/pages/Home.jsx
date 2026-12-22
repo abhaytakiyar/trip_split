@@ -4,7 +4,7 @@ import { LogOut, Plus, Ticket, Calendar, MoreHorizontal, Share2, Pencil, Trash2,
 import { useAuth } from '../context/AuthContext';
 import { createTrip, deleteTrip, ensureInvite, updateTrip, watchMyTrips, watchExpenses, watchPayments, watchTripActivity } from '../lib/db';
 import { tripBg, prettyDate, daysBetween, todayISO, haptic, money, TRIP_CARD_HEIGHT } from '../lib/format';
-import { canManageTrip, canEditTrip, tripIsReadOnly, tripRole } from '../lib/permissions';
+import { canEditTrip, tripIsReadOnly, tripRole } from '../lib/permissions';
 import { balanceNoticeKey, loadViewedBalances, saveViewedBalance, tripAttention } from '../lib/tripAttention';
 import { ACTIVITY_LABELS, loadActivityReadStatus, saveActivityReadStatus, unreadActivity } from '../lib/tripActivity';
 import { cameraQrErrorMessage, inviteCodeFromQrPayload, shareTripInvite } from '../lib/shareTrip';
@@ -314,7 +314,6 @@ export default function Home() {
   }, [sheet]);
   const selectedTrip = trips?.find((t) => t.id === selectedTripId);
   const role = tripIsReadOnly(selectedTrip) ? null : tripRole(selectedTrip, user.uid);
-  const canManage = canManageTrip(role);
   const canEdit = canEditTrip(user, selectedTrip);
   const openActions = (id, trigger, fromTouch = false) => {
     actionTrigger.current = trigger;
@@ -616,8 +615,8 @@ export default function Home() {
 
       <Sheet open={sheet === 'editTrip' && Boolean(selectedTrip) && canEdit} onClose={closeActions} title="Edit trip ✏️">
         {selectedTrip && canEdit && <Suspense fallback={<DialogFallback />}><TripForm
-          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '', ...(canManage ? Object.fromEntries(['lat', 'lng', 'placeName', 'tag', 'locations'].filter((key) => key in selectedTrip).map((key) => [key, selectedTrip[key]])) : {}) }}
-          canEditLocation={canManage}
+          initial={{ name: selectedTrip.name, emoji: selectedTrip.emoji, theme: selectedTrip.theme || 0, cover: selectedTrip.cover || '', currency: selectedTrip.currency, startDate: selectedTrip.startDate, endDate: selectedTrip.endDateAuto ? '' : selectedTrip.endDate, endDateAuto: selectedTrip.endDateAuto, budget: selectedTrip.budget || '', ...(!tripIsReadOnly(selectedTrip) ? Object.fromEntries(['lat', 'lng', 'placeName', 'tag', 'locations'].filter((key) => key in selectedTrip).map((key) => [key, selectedTrip[key]])) : {}) }}
+          canEditLocation={!tripIsReadOnly(selectedTrip)}
           submitLabel="Save changes" onSubmit={async (data) => {
             if (!canEditTrip(user, selectedTrip)) return toast('Your trip permissions have changed', 'err');
             setBusyAction(true);

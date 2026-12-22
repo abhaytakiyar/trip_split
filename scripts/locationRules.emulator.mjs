@@ -21,7 +21,7 @@ async function client(name) {
 }
 after(async () => Promise.all(apps.map(deleteApp)));
 
-test('location fields are validated and writable only by owners and admins', async () => {
+test('location fields are validated and writable by trip members only', async () => {
   const owner = await client('location-owner');
   const member = await client('location-member');
   const outsider = await client('location-outsider');
@@ -40,7 +40,9 @@ test('location fields are validated and writable only by owners and admins', asy
   await setDoc(doc(member.db, 'joinSessions', member.uid), { tripId, code });
   await updateDoc(doc(member.db, 'trips', tripId), { members: [members[0], { ...members[1], uid: member.uid }], memberUids: [owner.uid, member.uid], joinMemberIndex: 1 });
   await updateDoc(tripRef, { lat: 10, lng: 20, placeName: 'Example', tag: 'Food' });
-  await assert.rejects(updateDoc(doc(member.db, 'trips', tripId), { lat: 12 }), { code: 'permission-denied' });
+  await updateDoc(doc(member.db, 'trips', tripId), { lat: 12, placeName: 'Member place' });
+  await assert.rejects(updateDoc(doc(member.db, 'trips', tripId), { lat: 91 }), { code: 'permission-denied' });
+  await assert.rejects(updateDoc(doc(outsider.db, 'trips', tripId), { lat: 12 }), { code: 'permission-denied' });
   await assert.rejects(getDoc(doc(outsider.db, 'trips', tripId)), { code: 'permission-denied' });
   await assert.rejects(updateDoc(tripRef, { lat: 91 }), { code: 'permission-denied' });
   await assert.rejects(updateDoc(tripRef, { lng: '20' }), { code: 'permission-denied' });
@@ -50,7 +52,8 @@ test('location fields are validated and writable only by owners and admins', asy
   const { locations: places } = encodeTripLocations({ locations: rawPlaces });
   await updateDoc(tripRef, { locations: places, name: 'Updated trip', budget: 10, lat: 0, lng: 0, placeName: 'Place 0', tag: 'Food' });
   assert.deepEqual(tripLocations((await getDoc(tripRef)).data()), rawPlaces);
-  await assert.rejects(updateDoc(doc(member.db, 'trips', tripId), { locations: [] }), { code: 'permission-denied' });
+  await updateDoc(doc(member.db, 'trips', tripId), { locations: [places[2]] });
+  await assert.rejects(updateDoc(doc(member.db, 'trips', tripId), { locations: [...places, places[0]] }), { code: 'permission-denied' });
   await assert.rejects(updateDoc(tripRef, { locations: [...places, places[0]] }), { code: 'permission-denied' });
   await assert.rejects(updateDoc(tripRef, { locations: [{ ...places[0], point: { latitude: 0, longitude: 0 } }] }), { code: 'permission-denied' });
   await assert.rejects(updateDoc(tripRef, { locations: [...places.slice(0, 19), { ...places[19], placeName: 'x'.repeat(101) }] }), { code: 'permission-denied' });
